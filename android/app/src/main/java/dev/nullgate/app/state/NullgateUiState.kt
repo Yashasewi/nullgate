@@ -1,5 +1,6 @@
 package dev.nullgate.app.state
 
+import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.CustomRuleEntity
 import dev.nullgate.app.data.FilterListEntity
 import dev.nullgate.app.data.NullgateConfig
@@ -72,7 +73,8 @@ data class LatencyBucket(
 data class InstalledAppItem(
     val packageName: String,
     val label: String,
-    val bypassed: Boolean
+    val bypassed: Boolean,
+    val isSystemApp: Boolean = false
 )
 
 data class UndoOverrideAction(
@@ -123,6 +125,9 @@ data class NullgateUiState(
     val filterLists: List<FilterListEntity> = NullgateDatabase.DEFAULT_FILTER_LISTS,
     val customRules: List<CustomRuleEntity> = SampleTelemetry.defaultCustomRules(),
     val installedApps: List<InstalledAppItem> = SampleTelemetry.defaultInstalledApps(),
+    val appsSearchQuery: String = "",
+    val showSystemApps: Boolean = false,
+    val isLoadingApps: Boolean = false,
     val listAttribution: List<ListAttributionItem> = SampleTelemetry.defaultListAttribution(),
     val topBlockedDomains: List<TopDomainItem> = SampleTelemetry.defaultTopBlockedDomains(),
     val qtypeCounts: Map<String, Long> = mapOf(
@@ -151,6 +156,57 @@ data class NullgateUiState(
 
     val cacheHitPct: Double
         get() = if (totalQueries == 0L) 0.0 else (cachedQueries * 100.0) / totalQueries
+
+    /**
+     * Single source of truth for whether a package is routed through Nullgate DNS filtering.
+     */
+    fun isAppProtected(packageName: String): Boolean = when (config.appFilterMode) {
+        AppFilterMode.PROTECT_ALL_EXCEPT -> packageName !in config.bypassedPackages
+        AppFilterMode.PROTECT_ONLY_SELECTED -> packageName in config.allowedPackages
+    }
+
+    /**
+     * Plain-English summary shown on Settings -> Protection -> App exceptions.
+     */
+    fun appExceptionsSummary(): String = when (config.appFilterMode) {
+        AppFilterMode.PROTECT_ALL_EXCEPT -> when (val n = config.bypassedPackages.size) {
+            0 -> "All apps protected"
+            1 -> "1 app bypassed"
+            else -> "$n apps bypassed"
+        }
+
+        AppFilterMode.PROTECT_ONLY_SELECTED -> when (val n = config.allowedPackages.size) {
+            0 -> "No apps selected"
+            1 -> "1 app protected"
+            else -> "$n apps protected"
+        }
+    }
+
+    /**
+     * Short count badge shown in the top-right of the Apps screen.
+     */
+    fun appsHeaderCountLabel(): String = when (config.appFilterMode) {
+        AppFilterMode.PROTECT_ALL_EXCEPT -> when (val n = config.bypassedPackages.size) {
+            0 -> "All protected"
+            else -> "$n bypassed"
+        }
+
+        AppFilterMode.PROTECT_ONLY_SELECTED -> when (val n = config.allowedPackages.size) {
+            0 -> "None selected"
+            else -> "$n protected"
+        }
+    }
+
+    fun filteredInstalledApps(): List<InstalledAppItem> {
+        val query = appsSearchQuery.trim()
+        return installedApps.filter { app ->
+            val passesSystem = showSystemApps || !app.isSystemApp
+            val passesQuery = query.isEmpty() ||
+                app.label.contains(query, ignoreCase = true) ||
+                app.packageName.contains(query, ignoreCase = true)
+            passesSystem && passesQuery
+        }
+    }
 
     /**
      * Every blocked or locally cached query avoids waking the cellular/Wi-Fi modem for a DNS

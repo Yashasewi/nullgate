@@ -60,6 +60,7 @@ class ScreenshotCaptureTest {
         initialState: NullgateUiState,
         destination: NullgateDestination = NullgateDestination.HOME,
         showSummary: Boolean = false,
+        showApps: Boolean = false,
         assertionText: String
     ) {
         val vm = NullgateViewModel(
@@ -74,7 +75,8 @@ class ScreenshotCaptureTest {
                     state = state,
                     viewModel = vm,
                     initialDestination = destination,
-                    initialShowSummary = showSummary
+                    initialShowSummary = showSummary,
+                    initialShowApps = showApps
                 )
             }
         }
@@ -209,11 +211,36 @@ class ScreenshotCaptureTest {
                 gateStatus = GateStatus.ARMED,
                 config = NullgateConfig(
                     themeMode = ThemeMode.DARK,
-                    firstRunBannerDismissed = true
+                    firstRunBannerDismissed = true,
+                    bypassedPackages = setOf(
+                        "org.thoughtcrime.securesms",
+                        "com.google.android.apps.walletnfcrel"
+                    )
                 )
             ),
             destination = NullgateDestination.SETTINGS,
-            assertionText = "Block response, cache timers, backup"
+            assertionText = "2 apps bypassed"
+        )
+    }
+
+    @Test
+    fun capture08_appsDark() {
+        renderAndCapture(
+            filename = "08-apps-dark.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true,
+                    bypassedPackages = setOf(
+                        "org.thoughtcrime.securesms",
+                        "com.google.android.apps.walletnfcrel"
+                    )
+                )
+            ),
+            destination = NullgateDestination.SETTINGS,
+            showApps = true,
+            assertionText = "Show system apps"
         )
     }
 }

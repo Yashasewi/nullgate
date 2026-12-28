@@ -135,6 +135,12 @@ enum class ThemeMode(val label: String) {
 }
 
 @Serializable
+enum class AppFilterMode(val label: String) {
+    PROTECT_ALL_EXCEPT("All except"),
+    PROTECT_ONLY_SELECTED("Only selected")
+}
+
+@Serializable
 data class NullgateConfig(
     val schemaVersion: Int = 1,
     val upstreamPreset: UpstreamPreset = UpstreamPreset.CLOUDFLARE_DOH,
@@ -155,7 +161,9 @@ data class NullgateConfig(
     val privacyBlur: Boolean = false,
     val firstRunBannerDismissed: Boolean = false,
     val pauseDurationMinutes: Int = 15,
+    val appFilterMode: AppFilterMode = AppFilterMode.PROTECT_ALL_EXCEPT,
     val bypassedPackages: Set<String> = emptySet(),
+    val allowedPackages: Set<String> = emptySet(),
     val startOnBoot: Boolean = false
 ) {
     fun toEngineConfigDto(): EngineConfigDto {
@@ -239,7 +247,9 @@ class PreferencesStore(private val context: Context) {
         val PRIVACY_BLUR = booleanPreferencesKey("privacy_blur")
         val FIRST_RUN_DISMISSED = booleanPreferencesKey("first_run_dismissed")
         val PAUSE_DURATION_MIN = intPreferencesKey("pause_duration_min")
+        val APP_FILTER_MODE = stringPreferencesKey("app_filter_mode")
         val BYPASSED_PACKAGES = stringSetPreferencesKey("bypassed_packages")
+        val ALLOWED_PACKAGES = stringSetPreferencesKey("allowed_packages")
         val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
     }
 
@@ -269,7 +279,11 @@ class PreferencesStore(private val context: Context) {
             privacyBlur = prefs[Keys.PRIVACY_BLUR] ?: false,
             firstRunBannerDismissed = prefs[Keys.FIRST_RUN_DISMISSED] ?: false,
             pauseDurationMinutes = prefs[Keys.PAUSE_DURATION_MIN] ?: 15,
+            appFilterMode = prefs[Keys.APP_FILTER_MODE]
+                ?.let { runCatching { AppFilterMode.valueOf(it) }.getOrNull() }
+                ?: AppFilterMode.PROTECT_ALL_EXCEPT,
             bypassedPackages = prefs[Keys.BYPASSED_PACKAGES] ?: emptySet(),
+            allowedPackages = prefs[Keys.ALLOWED_PACKAGES] ?: emptySet(),
             startOnBoot = prefs[Keys.START_ON_BOOT] ?: false
         )
     }
@@ -301,7 +315,9 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.PRIVACY_BLUR] = config.privacyBlur
             prefs[Keys.FIRST_RUN_DISMISSED] = config.firstRunBannerDismissed
             prefs[Keys.PAUSE_DURATION_MIN] = config.pauseDurationMinutes
+            prefs[Keys.APP_FILTER_MODE] = config.appFilterMode.name
             prefs[Keys.BYPASSED_PACKAGES] = config.bypassedPackages
+            prefs[Keys.ALLOWED_PACKAGES] = config.allowedPackages
             prefs[Keys.START_ON_BOOT] = config.startOnBoot
         }
     }

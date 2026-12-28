@@ -52,6 +52,7 @@ import dev.nullgate.app.ui.components.CalmRadioIndicator
 import dev.nullgate.app.ui.components.CalmSegmentedControl
 import dev.nullgate.app.ui.components.CalmSwitch
 import dev.nullgate.app.ui.components.DisclosureChevronIcon
+import dev.nullgate.app.ui.components.ForwardChevronIcon
 import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
@@ -109,7 +110,7 @@ fun SettingsScreen(
     onFlushCache: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleStartOnBoot: (Boolean) -> Unit,
-    onToggleAppBypass: (String) -> Unit,
+    onOpenApps: () -> Unit,
     onDomainTestInputChanged: (String) -> Unit,
     onRunDomainTest: () -> Unit,
     onExportConfig: () -> Unit,
@@ -127,7 +128,6 @@ fun SettingsScreen(
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
     }
 
-    var appsExpanded by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
     var customServerInput by remember(config.customDohUrl, config.customAddress, config.customProtocol) {
         mutableStateOf(
@@ -143,8 +143,6 @@ fun SettingsScreen(
     var showImportForm by remember { mutableStateOf(false) }
     var importJsonInput by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
-
-    val bypassedCount = remember(state.installedApps) { state.installedApps.count { it.bypassed } }
 
     LazyColumn(
         modifier = modifier
@@ -312,10 +310,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 60.dp)
-                    .semantics {
-                        stateDescription = if (appsExpanded) "Expanded" else "Collapsed"
-                    }
-                    .clickable(role = Role.Button) { appsExpanded = !appsExpanded }
+                    .clickable(role = Role.Button, onClick = onOpenApps)
                     .padding(vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -332,33 +327,14 @@ fun SettingsScreen(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "$bypassedCount bypassed",
+                        text = state.appExceptionsSummary(),
                         style = NullgateTextStyles.Caption,
-                        color = colors.textSecondary
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                DisclosureChevronIcon(
-                    expanded = appsExpanded,
-                    tint = colors.textSecondary
-                )
-            }
-
-            AnimatedVisibility(visible = appsExpanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                ) {
-                    state.installedApps.forEachIndexed { idx, app ->
-                        if (idx > 0) CalmHairline()
-                        SettingsToggleRow(
-                            title = app.label,
-                            subtitle = if (app.bypassed) "Bypasses Nullgate" else "Protected",
-                            checked = !app.bypassed,
-                            onCheckedChange = { onToggleAppBypass(app.packageName) }
-                        )
-                    }
-                }
+                ForwardChevronIcon(tint = colors.textSecondary)
             }
         }
 

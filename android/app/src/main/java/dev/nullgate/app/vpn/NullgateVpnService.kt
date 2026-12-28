@@ -33,6 +33,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -54,6 +56,13 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
     private val isRunning = AtomicBoolean(false)
     private val isPaused = AtomicBoolean(false)
     private val isUiBound = AtomicBoolean(false)
+    private val tunnelMutex = Mutex()
+
+    @Volatile
+    private var activeConfig: NullgateConfig? = null
+
+    @Volatile
+    private var appliedSplitPlan: SplitTunnelPlan? = null
 
     @Volatile
     private var tunInterface: ParcelFileDescriptor? = null
@@ -78,7 +87,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                serviceScope.launch { startGate() }
+                serviceScope.launch { startGate(resolveConfig(intent)) }
             }
             ACTION_STOP -> {
                 stopGate()
@@ -89,7 +98,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 serviceScope.launch { pauseGate(minutes) }
             }
             ACTION_RESUME -> {
-                serviceScope.launch { resumeGate() }
+                serviceScope.launch { resumeGate(resolveConfig(intent)) }
             }
             ACTION_RELOAD_DB -> {
                 val path = intent.getStringExtra(EXTRA_NGDB_PATH)
@@ -101,11 +110,23 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             }
             ACTION_UPDATE_CONFIG -> {
                 serviceScope.launch {
-                    val config = preferencesStore.currentConfig()
+                    val config = resolveConfig(intent)
                     val handle = engineHandle.get()
                     if (handle != 0L) {
                         val dtoJson = NativeBridge.json.encodeToString(config.toEngineConfigDto())
                         NativeBridge.updateConfig(handle, dtoJson)
+                        val nextPlan = planSplitTunnel(config, packageName)
+                        if (isRunning.get() && !isPaused.get() && nextPlan != appliedSplitPlan) {
+                            rebuildTunnel(config)
+                        }
+                    }
+                }
+            }
+            ACTION_REBUILD_TUN -> {
+                serviceScope.launch {
+                    val config = resolveConfig(intent)
+                    if (isRunning.get() && !isPaused.get()) {
+                        rebuildTunnel(config)
                     }
                 }
             }
@@ -129,10 +150,22 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
 
     override fun protectFd(fd: Int): Boolean = protect(fd)
 
-    private suspend fun startGate() {
+    private suspend fun resolveConfig(intent: Intent?): NullgateConfig {
+        val raw = intent?.getStringExtra(EXTRA_CONFIG_JSON)
+        if (!raw.isNullOrBlank()) {
+            val parsed = NullgateConfig.fromJson(raw).getOrNull()
+            if (parsed != null) {
+                activeConfig = parsed
+                return parsed
+            }
+        }
+        return activeConfig ?: preferencesStore.currentConfig().also { activeConfig = it }
+    }
+
+    private suspend fun startGate(explicitConfig: NullgateConfig? = null) = tunnelMutex.withLock {
         if (isRunning.get() && !isPaused.get()) {
             publishRuntimeState(STATE_ARMED, 0L)
-            return
+            return@withLock
         }
 
         pauseTimerJob?.cancel()
@@ -140,16 +173,18 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         isPaused.set(false)
         pauseResumeEpochMs = 0L
 
-        val config = preferencesStore.currentConfig()
+        val config = explicitConfig ?: resolveConfig(null)
         startForegroundCompat(buildNotification(paused = false, resumeEpochMs = 0L, blockedToday = 0L))
 
-        val pfd = establishTunnel(config)
+        val plan = planSplitTunnel(config, packageName)
+        val pfd = establishTunnel(plan)
         if (pfd == null) {
             publishRuntimeState(STATE_OFF, 0L)
             stopSelf()
-            return
+            return@withLock
         }
         tunInterface = pfd
+        appliedSplitPlan = plan
 
         val ngdbFile = File(filesDir, FilterSyncWorker.NGDB_FILENAME)
         val ngdbPath = if (ngdbFile.exists()) ngdbFile.absolutePath else ""
@@ -158,9 +193,10 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         val handle = NativeBridge.createEngine(ngdbPath, configJson)
         if (handle == 0L) {
             closeTunnel()
+            appliedSplitPlan = null
             publishRuntimeState(STATE_OFF, 0L)
             stopSelf()
-            return
+            return@withLock
         }
         engineHandle.set(handle)
         isRunning.set(true)
@@ -168,23 +204,56 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         registerNetworkCallback()
         startAnalyticsBatchLoop()
 
-        val tunFd = pfd.fd
+        launchVpnLoopThread(handle, pfd.fd)
+        publishRuntimeState(STATE_ARMED, 0L)
+    }
+
+    /**
+     * Re-establishes `tun0` with updated per-app split-tunnel rules while keeping the native Rust
+     * [engineHandle] (mmap `.ngdb` + LRU DNS cache + analytics) warm in memory.
+     */
+    private suspend fun rebuildTunnel(config: NullgateConfig) = tunnelMutex.withLock {
+        val handle = engineHandle.get()
+        if (!isRunning.get() || isPaused.get() || handle == 0L) return@withLock
+
+        val nextPlan = planSplitTunnel(config, packageName)
+        val dtoJson = NativeBridge.json.encodeToString(config.toEngineConfigDto())
+        NativeBridge.updateConfig(handle, dtoJson)
+
+        // Stop epoll loop briefly (< 1 ms) without destroying mmap DB or DNS cache
+        NativeBridge.stopVpnLoop(handle)
+        runCatching { vpnLoopThread?.join(1500L) }
+        vpnLoopThread = null
+        closeTunnel()
+
+        val newPfd = establishTunnel(nextPlan)
+        if (newPfd == null) {
+            tearDownTunnelAndEngineLocked()
+            publishRuntimeState(STATE_OFF, 0L)
+            stopSelf()
+            return@withLock
+        }
+
+        tunInterface = newPfd
+        appliedSplitPlan = nextPlan
+        launchVpnLoopThread(handle, newPfd.fd)
+    }
+
+    private fun launchVpnLoopThread(handle: Long, tunFd: Int) {
         vpnLoopThread = thread(name = "nullgate-epoll-loop", isDaemon = false) {
             try {
                 NativeBridge.startVpnLoop(handle, tunFd, this@NullgateVpnService)
             } finally {
-                if (isRunning.get() && !isPaused.get()) {
+                if (isRunning.get() && !isPaused.get() && engineHandle.get() == handle && tunInterface?.fd == tunFd) {
                     // Unexpected exit — clean up gracefully
                     isRunning.set(false)
                 }
             }
         }
-
-        publishRuntimeState(STATE_ARMED, 0L)
     }
 
     private suspend fun pauseGate(durationMinutes: Int) {
-        tearDownTunnelAndEngine()
+        tunnelMutex.withLock { tearDownTunnelAndEngineLocked() }
         isPaused.set(true)
         isRunning.set(false)
 
@@ -210,8 +279,8 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         }
     }
 
-    private suspend fun resumeGate() {
-        startGate()
+    private suspend fun resumeGate(explicitConfig: NullgateConfig? = null) {
+        startGate(explicitConfig)
     }
 
     private fun stopGate() {
@@ -219,13 +288,18 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         pauseTimerJob = null
         isPaused.set(false)
         pauseResumeEpochMs = 0L
-        tearDownTunnelAndEngine()
+        tearDownTunnelAndEngineLocked()
         publishRuntimeState(STATE_OFF, 0L)
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     private fun tearDownTunnelAndEngine() {
+        tearDownTunnelAndEngineLocked()
+    }
+
+    private fun tearDownTunnelAndEngineLocked() {
         isRunning.set(false)
+        appliedSplitPlan = null
         analyticsJob?.cancel()
         analyticsJob = null
         unregisterNetworkCallback()
@@ -249,7 +323,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
      * Configures a DNS-only TUN device so non-DNS app traffic stays natively in the Linux kernel
      * with zero userspace copy overhead.
      */
-    private fun establishTunnel(config: NullgateConfig): ParcelFileDescriptor? {
+    private fun establishTunnel(plan: SplitTunnelPlan): ParcelFileDescriptor? {
         return try {
             val builder = Builder()
                 .setSession("Nullgate DNS")
@@ -267,16 +341,31 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 builder.setMetered(false)
             }
 
-            // Always exclude Nullgate itself to prevent any routing loop
-            runCatching { builder.addDisallowedApplication(packageName) }
+            when (plan) {
+                is SplitTunnelPlan.DisallowApps -> {
+                    for (pkg in plan.packages) {
+                        try {
+                            builder.addDisallowedApplication(pkg)
+                        } catch (_: PackageManager.NameNotFoundException) {
+                            // App uninstalled — ignore safely
+                        }
+                    }
+                }
 
-            // Per-app Split Tunnel bypass
-            for (pkg in config.bypassedPackages) {
-                if (pkg.isNotBlank() && pkg != packageName) {
-                    try {
-                        builder.addDisallowedApplication(pkg)
-                    } catch (_: PackageManager.NameNotFoundException) {
-                        // App uninstalled — ignore safely
+                is SplitTunnelPlan.AllowOnlyApps -> {
+                    var addedCount = 0
+                    for (pkg in plan.packages) {
+                        if (pkg == packageName) continue
+                        try {
+                            builder.addAllowedApplication(pkg)
+                            addedCount++
+                        } catch (_: PackageManager.NameNotFoundException) {
+                            // App uninstalled — ignore safely
+                        }
+                    }
+                    // If every selected package was uninstalled, exclude Nullgate so we never loop
+                    if (addedCount == 0) {
+                        runCatching { builder.addDisallowedApplication(packageName) }
                     }
                 }
             }
@@ -511,12 +600,14 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         const val ACTION_RESUME = "dev.nullgate.app.action.RESUME"
         const val ACTION_RELOAD_DB = "dev.nullgate.app.action.RELOAD_DB"
         const val ACTION_UPDATE_CONFIG = "dev.nullgate.app.action.UPDATE_CONFIG"
+        const val ACTION_REBUILD_TUN = "dev.nullgate.app.action.REBUILD_TUN"
         const val ACTION_FLUSH_CACHE = "dev.nullgate.app.action.FLUSH_CACHE"
         const val ACTION_SET_UI_ACTIVE = "dev.nullgate.app.action.SET_UI_ACTIVE"
         const val ACTION_STATE_CHANGED = "dev.nullgate.app.action.STATE_CHANGED"
 
         const val EXTRA_PAUSE_MINUTES = "extra_pause_minutes"
         const val EXTRA_NGDB_PATH = "extra_ngdb_path"
+        const val EXTRA_CONFIG_JSON = "extra_config_json"
         const val EXTRA_UI_ACTIVE = "extra_ui_active"
         const val EXTRA_GATE_STATE = "extra_gate_state"
         const val EXTRA_PAUSE_UNTIL_MS = "extra_pause_until_ms"
