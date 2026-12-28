@@ -46,6 +46,7 @@ import dev.nullgate.app.ui.components.PreVpnDisclosureCard
 import dev.nullgate.app.ui.components.SettingsNavIcon
 import dev.nullgate.app.ui.screens.ActivityScreen
 import dev.nullgate.app.ui.screens.AnalyticsScreen
+import dev.nullgate.app.ui.screens.AppsScreen
 import dev.nullgate.app.ui.screens.HomeScreen
 import dev.nullgate.app.ui.screens.RulesScreen
 import dev.nullgate.app.ui.screens.SettingsScreen
@@ -66,6 +67,7 @@ fun NullgateRootScreen(
     viewModel: NullgateViewModel,
     initialDestination: NullgateDestination = NullgateDestination.HOME,
     initialShowSummary: Boolean = false,
+    initialShowApps: Boolean = false,
     onRequestArmVpn: () -> Unit = { viewModel.armGateNow() },
     onDisarmVpn: () -> Unit = { viewModel.disarmGate() },
     onPauseVpn: (Int) -> Unit = { viewModel.pauseForMinutes(it) },
@@ -80,10 +82,19 @@ fun NullgateRootScreen(
     val colors = NullgateTheme.colors
     var currentTab by remember(initialDestination) { mutableStateOf(initialDestination) }
     var showSummary by remember(initialShowSummary) { mutableStateOf(initialShowSummary) }
+    var showApps by remember(initialShowApps) { mutableStateOf(initialShowApps) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // System Back navigation for Pre-VPN modal & Today's summary detail view
-    BackHandler(enabled = showSummary && !state.showPreVpnDisclosure) {
+    val closeApps = {
+        viewModel.setAppsSearchQuery("")
+        showApps = false
+    }
+
+    // System Back navigation for Pre-VPN modal, Apps screen & Today's summary detail view
+    BackHandler(enabled = showApps && !state.showPreVpnDisclosure) {
+        closeApps()
+    }
+    BackHandler(enabled = showSummary && !showApps && !state.showPreVpnDisclosure) {
         showSummary = false
     }
     BackHandler(enabled = state.showPreVpnDisclosure) {
@@ -136,7 +147,7 @@ fun NullgateRootScreen(
                 }
             },
             bottomBar = {
-                if (!showSummary) {
+                if (!showSummary && !showApps) {
                     NullgateBottomBar(
                         selected = currentTab,
                         onSelect = { currentTab = it }
@@ -149,7 +160,16 @@ fun NullgateRootScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (showSummary) {
+                if (showApps) {
+                    AppsScreen(
+                        state = state,
+                        onBack = closeApps,
+                        onSearchChanged = { viewModel.setAppsSearchQuery(it) },
+                        onSelectAppFilterMode = { viewModel.setAppFilterMode(it) },
+                        onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
+                        onToggleAppProtection = { viewModel.toggleAppProtection(it) }
+                    )
+                } else if (showSummary) {
                     AnalyticsScreen(
                         state = state,
                         onBack = { showSummary = false },
@@ -207,7 +227,10 @@ fun NullgateRootScreen(
                             onFlushCache = onFlushCache,
                             onSelectThemeMode = { viewModel.setThemeMode(it) },
                             onToggleStartOnBoot = { viewModel.setStartOnBoot(it) },
-                            onToggleAppBypass = { viewModel.toggleAppBypass(it) },
+                            onOpenApps = {
+                                viewModel.refreshInstalledApps()
+                                showApps = true
+                            },
                             onDomainTestInputChanged = { viewModel.setDomainTestInput(it) },
                             onRunDomainTest = { viewModel.testDomainLookup() },
                             onExportConfig = {

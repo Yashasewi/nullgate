@@ -47,7 +47,7 @@ Why per-query sockets hurt battery and CPU on Android: every `protect_fd()` call
 
 ## 3. Security & Correctness Audit Tests (`cargo test --workspace`)
 
-All 12 unit, security, and integration tests pass across consecutive runs with zero warnings:
+All 13 unit, security, and integration tests pass across consecutive runs with zero warnings:
 
 1. **Anti-spoofing & cache-poisoning resistance:** Cryptographic CSPRNG TXIDs (`getrandom`), 8-socket rotating connected UDP pool, and strict `(peer_addr, socket_idx, socket_gen, txid, qname_lower, qtype, qclass)` reply verification — forged replies with mismatched question or peer are rejected and never cached.
 2. **In-flight slot leak prevention:** Unanswered upstream queries expire via deadline reaper, emit `SERVFAIL`, and recycle slots (1,500 unanswered queries leave 0 leaked slots).
@@ -59,6 +59,7 @@ All 12 unit, security, and integration tests pass across consecutive runs with z
 8. **EDNS0 + DNSSEC cache isolation:** Cache keys include `(qname_lower, qtype, qclass, edns_do, cd)` and preserve EDNS0 OPT UDP payload size (`1232`).
 9. **Fast TCP/853 DoT reject:** Immediately synthesizes TCP `RST` for hardcoded port 853 attempts so apps fall back cleanly instead of hanging.
 10. **Live TUN `epoll` loop + `ArcSwap` `.ngdb` reload:** Verified end-to-end over Linux `socketpair` with atomic zero-downtime rule database swap.
+11. **Warm-engine TUN restart & generation isolation:** Verifies monotonic `loop_gen` (`AtomicU64`) guards `running` state across per-app split-tunnel `tun0` rebuilds and clears stale `config_changed` / `network_changed` flags on restart so no spurious `SERVFAIL` responses occur.
 
 ---
 

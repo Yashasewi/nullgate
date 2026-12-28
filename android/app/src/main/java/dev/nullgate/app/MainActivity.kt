@@ -18,8 +18,11 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.PackageManagerAppsSource
 import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.data.ThemeMode
+import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.ui.NullgateRootScreen
 import dev.nullgate.app.ui.theme.NullgateTheme
@@ -46,12 +49,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val store = PreferencesStore(applicationContext)
+        val appsSource = PackageManagerAppsSource(applicationContext)
         viewModel = ViewModelProvider(
             this,
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return NullgateViewModel(preferencesStore = store) as T
+                    return NullgateViewModel(
+                        preferencesStore = store,
+                        installedAppsSource = appsSource,
+                        onConfigApplied = { config, rebuildTunnel ->
+                            syncLiveVpnConfig(config, rebuildTunnel)
+                        }
+                    ) as T
                 }
             }
         )[NullgateViewModel::class.java]
@@ -161,6 +171,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun notifyUiPresence(active: Boolean) {
+        // Never spawn the :vpn process while protection is OFF
+        if (!::viewModel.isInitialized || viewModel.uiState.value.gateStatus == GateStatus.OFF) {
+            return
+        }
         val intent = Intent(this, NullgateVpnService::class.java).apply {
             action = NullgateVpnService.ACTION_SET_UI_ACTIVE
             putExtra(NullgateVpnService.EXTRA_UI_ACTIVE, active)
@@ -168,8 +182,33 @@ class MainActivity : ComponentActivity() {
         runCatching { startService(intent) }
     }
 
+    private fun syncLiveVpnConfig(config: NullgateConfig, rebuildTunnel: Boolean) {
+        if (!::viewModel.isInitialized) return
+        val status = viewModel.uiState.value.gateStatus
+        if (status == GateStatus.OFF) return
+        val action = when {
+            status == GateStatus.ARMED && rebuildTunnel -> NullgateVpnService.ACTION_REBUILD_TUN
+            else -> NullgateVpnService.ACTION_UPDATE_CONFIG
+        }
+        val intent = Intent(this, NullgateVpnService::class.java).apply {
+            this.action = action
+            putExtra(NullgateVpnService.EXTRA_CONFIG_JSON, NullgateConfig.toJson(config))
+        }
+        runCatching { startService(intent) }
+    }
+
     private fun startVpnServiceCommand(action: String) {
-        val intent = Intent(this, NullgateVpnService::class.java).setAction(action)
+        val intent = Intent(this, NullgateVpnService::class.java).apply {
+            this.action = action
+            if (::viewModel.isInitialized &&
+                (action == NullgateVpnService.ACTION_START || action == NullgateVpnService.ACTION_RESUME)
+            ) {
+                putExtra(
+                    NullgateVpnService.EXTRA_CONFIG_JSON,
+                    NullgateConfig.toJson(viewModel.uiState.value.config)
+                )
+            }
+        }
         if (action == NullgateVpnService.ACTION_START || action == NullgateVpnService.ACTION_RESUME) {
             startServiceCompat(intent)
         } else {

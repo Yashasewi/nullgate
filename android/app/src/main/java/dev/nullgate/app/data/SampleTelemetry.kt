@@ -235,10 +235,15 @@ object SampleTelemetry {
     )
 
     fun defaultInstalledApps(): List<InstalledAppItem> = listOf(
+        InstalledAppItem("com.android.chrome", "Chrome", bypassed = false),
         InstalledAppItem("com.android.vending", "Google Play Store", bypassed = false),
-        InstalledAppItem("com.whatsapp", "WhatsApp", bypassed = false),
-        InstalledAppItem("org.thoughtcrime.securesms", "Signal", bypassed = true),
+        InstalledAppItem("com.google.android.apps.walletnfcrel", "Google Wallet", bypassed = false),
+        InstalledAppItem("com.instagram.android", "Instagram", bypassed = false),
+        InstalledAppItem("org.thoughtcrime.securesms", "Signal", bypassed = false),
         InstalledAppItem("com.spotify.music", "Spotify", bypassed = false),
-        InstalledAppItem("com.google.android.apps.walletnfcrel", "Google Wallet", bypassed = true)
+        InstalledAppItem("com.whatsapp", "WhatsApp", bypassed = false),
+        InstalledAppItem("com.google.android.youtube", "YouTube", bypassed = false),
+        InstalledAppItem("com.google.android.ims", "Carrier Services", bypassed = false, isSystemApp = true),
+        InstalledAppItem("com.google.android.gms", "Google Play services", bypassed = false, isSystemApp = true)
     )
 }

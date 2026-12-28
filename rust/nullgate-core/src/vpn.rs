@@ -156,6 +156,7 @@ pub struct NullgateEngine {
     stop_efd: AtomicI32,
     cmd_efd: AtomicI32,
     running: AtomicBool,
+    loop_gen: AtomicU64,
     network_gen: AtomicU64,
     network_changed: AtomicBool,
     config_changed: AtomicBool,
@@ -182,6 +183,7 @@ impl NullgateEngine {
             stop_efd: AtomicI32::new(stop_efd),
             cmd_efd: AtomicI32::new(cmd_efd),
             running: AtomicBool::new(false),
+            loop_gen: AtomicU64::new(0),
             network_gen: AtomicU64::new(1),
             network_changed: AtomicBool::new(false),
             config_changed: AtomicBool::new(false),
@@ -274,11 +276,16 @@ impl NullgateEngine {
         if tun_fd < 0 {
             return -1;
         }
+        let my_gen = self.loop_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let stop_efd = self.stop_efd.load(Ordering::Acquire);
         let cmd_efd = self.cmd_efd.load(Ordering::Acquire);
         drain_eventfd(stop_efd);
         drain_eventfd(cmd_efd);
 
+        // Clear any pending flags before loading fresh config for this loop generation
+        // so warm TUN restarts never trigger a spurious first-packet SERVFAIL / pool reset.
+        self.config_changed.store(false, Ordering::Release);
+        self.network_changed.store(false, Ordering::Release);
         self.running.store(true, Ordering::Release);
 
         // Set tun_fd non-blocking so we can drain bursts without blocking epoll.
@@ -289,7 +296,9 @@ impl NullgateEngine {
 
         let epfd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
         if epfd < 0 {
-            self.running.store(false, Ordering::Release);
+            if self.loop_gen.load(Ordering::Acquire) == my_gen {
+                self.running.store(false, Ordering::Release);
+            }
             return -2;
         }
 
@@ -303,7 +312,9 @@ impl NullgateEngine {
             || epoll_add(epfd, cmd_efd, TOKEN_CMD).is_err()
         {
             unsafe { libc::close(epfd) };
-            self.running.store(false, Ordering::Release);
+            if self.loop_gen.load(Ordering::Acquire) == my_gen {
+                self.running.store(false, Ordering::Release);
+            }
             return -3;
         }
 
@@ -345,7 +356,9 @@ impl NullgateEngine {
         let mut qname_buf = [0u8; 256];
         let mut last_sweep_ns = boottime_ns();
 
-        while self.running.load(Ordering::Acquire) {
+        while self.running.load(Ordering::Acquire)
+            && self.loop_gen.load(Ordering::Acquire) == my_gen
+        {
             let nfds = unsafe {
                 libc::epoll_wait(epfd, events.as_mut_ptr(), events.len() as libc::c_int, 250)
             };
@@ -363,7 +376,9 @@ impl NullgateEngine {
                 let token = ev.u64;
                 if token == TOKEN_STOP {
                     drain_eventfd(stop_efd);
-                    self.running.store(false, Ordering::Release);
+                    if self.loop_gen.load(Ordering::Acquire) == my_gen {
+                        self.running.store(false, Ordering::Release);
+                    }
                     break;
                 } else if token == TOKEN_CMD {
                     drain_eventfd(cmd_efd);
@@ -779,7 +794,9 @@ impl NullgateEngine {
             }
         }
         unsafe { libc::close(epfd) };
-        self.running.store(false, Ordering::Release);
+        if self.loop_gen.load(Ordering::Acquire) == my_gen {
+            self.running.store(false, Ordering::Release);
+        }
         0
     }
 }
@@ -1047,5 +1064,64 @@ fn epoll_del(epfd: RawFd, fd: RawFd) -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestNoopProtector;
+    impl SocketProtector for TestNoopProtector {
+        fn protect_fd(&self, _fd: i32) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn test_warm_loop_restart_clears_stale_config_flags_and_advances_generation() {
+        let engine = Arc::new(
+            NullgateEngine::new(RuleDb::empty(), EngineConfig::default()).expect("engine"),
+        );
+        // Simulate a config update right before a warm TUN restart
+        engine.update_config(EngineConfig::default());
+        assert!(engine.config_changed.load(Ordering::Acquire));
+
+        let mut fds = [0i32; 2];
+        assert_eq!(
+            unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, fds.as_mut_ptr()) },
+            0
+        );
+
+        let eng_clone = engine.clone();
+        let tun_fd = fds[0];
+        let handle = std::thread::spawn(move || {
+            eng_clone.run_vpn_loop(tun_fd, Arc::new(TestNoopProtector))
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        assert!(engine.running.load(Ordering::Acquire));
+        assert_eq!(engine.loop_gen.load(Ordering::Acquire), 1);
+        assert!(!engine.config_changed.load(Ordering::Acquire));
+
+        engine.stop_vpn_loop();
+        assert_eq!(handle.join().unwrap(), 0);
+        assert!(!engine.running.load(Ordering::Acquire));
+
+        // Second generation on the same engine handle must start cleanly too
+        let eng_clone2 = engine.clone();
+        let handle2 = std::thread::spawn(move || {
+            eng_clone2.run_vpn_loop(tun_fd, Arc::new(TestNoopProtector))
+        });
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        assert!(engine.running.load(Ordering::Acquire));
+        assert_eq!(engine.loop_gen.load(Ordering::Acquire), 2);
+        engine.stop_vpn_loop();
+        assert_eq!(handle2.join().unwrap(), 0);
+
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
     }
 }

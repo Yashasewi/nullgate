@@ -6,6 +6,10 @@
 //! - `--udp-port <PORT>` : Use external mock UDP DNS responder on `127.0.0.1:<PORT>`.
 //! - `--udp-only`        : Run ONLY the 2,000-query uncached UDP loopback bench (for `strace -c`).
 //! - `--udp-cached-only` : Run ONLY the 2,000-query cached UDP loopback bench (for `strace -c`).
+//!
+//! Environment overrides:
+//! - `NULLGATE_TEST_DATA_DIR`  : Directory containing filter list fixtures (default: `./test-data`).
+//! - `NULLGATE_BENCH_DATA_DIR` : Directory containing query & override traces (default: `./bench-data`).
 
 use nullgate_core::analytics::{read_process_hwm_kib, read_process_rss_kib, AnalyticsStore, QueryOutcome};
 use nullgate_core::cache::{boottime_ns, CacheConfig, CacheHit, CacheKey, DnsCache};
@@ -24,9 +28,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-const TEST_DATA_DIR: &str = "/home/yash/Bloody/ref/DNSNet/service/libnet/benches/test-data";
-const BENCH_DATA_DIR: &str = "/home/yash/Bloody/bench-data";
+const DEFAULT_TEST_DATA_DIR: &str = "./test-data";
+const DEFAULT_BENCH_DATA_DIR: &str = "./bench-data";
 const DEFAULT_NGDB_PATH: &str = "/tmp/nullgate_bench_full.ngdb";
+
+fn test_data_dir() -> String {
+    std::env::var("NULLGATE_TEST_DATA_DIR").unwrap_or_else(|_| DEFAULT_TEST_DATA_DIR.to_string())
+}
+
+fn bench_data_dir() -> String {
+    std::env::var("NULLGATE_BENCH_DATA_DIR").unwrap_or_else(|_| DEFAULT_BENCH_DATA_DIR.to_string())
+}
 
 struct CountingProtector {
     calls: AtomicU64,
@@ -51,30 +63,32 @@ impl SocketProtector for CountingProtector {
 }
 
 fn full_compile_spec() -> CompileSpec {
+    let test_dir = test_data_dir();
+    let bench_dir = bench_data_dir();
     CompileSpec {
         lists: vec![
             ListSpec {
                 id: 0,
                 name: "OISD Big".into(),
-                path: format!("{TEST_DATA_DIR}/oisd_big_abp.txt"),
+                path: format!("{test_dir}/oisd_big_abp.txt"),
                 action: RuleAction::Deny,
             },
             ListSpec {
                 id: 1,
                 name: "HaGeZi Ultimate".into(),
-                path: format!("{TEST_DATA_DIR}/hagezi_ultimate_wildcard.txt"),
+                path: format!("{test_dir}/hagezi_ultimate_wildcard.txt"),
                 action: RuleAction::Deny,
             },
             ListSpec {
                 id: 2,
                 name: "StevenBlack Hosts".into(),
-                path: format!("{TEST_DATA_DIR}/stevenblack_hosts.txt"),
+                path: format!("{test_dir}/stevenblack_hosts.txt"),
                 action: RuleAction::Deny,
             },
             ListSpec {
                 id: 3,
                 name: "Allow Overrides".into(),
-                path: format!("{BENCH_DATA_DIR}/allow_overrides.txt"),
+                path: format!("{bench_dir}/allow_overrides.txt"),
                 action: RuleAction::Allow,
             },
         ],
@@ -83,11 +97,12 @@ fn full_compile_spec() -> CompileSpec {
 }
 
 fn single_list_spec(id: u16, name: &str, filename: &str) -> CompileSpec {
+    let test_dir = test_data_dir();
     CompileSpec {
         lists: vec![ListSpec {
             id,
             name: name.into(),
-            path: format!("{TEST_DATA_DIR}/{filename}"),
+            path: format!("{test_dir}/{filename}"),
             action: RuleAction::Deny,
         }],
         custom_rules: vec![],
@@ -176,7 +191,7 @@ fn spawn_internal_mock_dns() -> (u16, std::thread::JoinHandle<()>) {
 }
 
 fn run_udp_bench(port: u16, cached: bool) {
-    let queries = load_lines(&format!("{BENCH_DATA_DIR}/udp_allowed_2k.txt"));
+    let queries = load_lines(&format!("{}/udp_allowed_2k.txt", bench_data_dir()));
     let peer: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
     let protector = CountingProtector::new();
     let mut pool = UdpUpstreamPool::new(peer, DEFAULT_UDP_POOL_SIZE, boottime_ns(), &protector)
@@ -379,7 +394,7 @@ fn main() {
         let hwm_cold = read_process_hwm_kib();
 
         // Touch realistic queries to also report warm mmap RSS.
-        let queries = load_lines(&format!("{BENCH_DATA_DIR}/queries_100k.txt"));
+        let queries = load_lines(&format!("{}/queries_100k.txt", bench_data_dir()));
         let t1 = Instant::now();
         let mut blocked = 0usize;
         for q in &queries {
@@ -466,7 +481,7 @@ fn main() {
     );
 
     // 4. 100k lookup benchmark (both Owned and Mapped).
-    let queries_100k = load_lines(&format!("{BENCH_DATA_DIR}/queries_100k.txt"));
+    let queries_100k = load_lines(&format!("{}/queries_100k.txt", bench_data_dir()));
     let mapped_db = MappedRuleDb::open(&ngdb_file).unwrap();
 
     for (label, db) in [
@@ -550,7 +565,7 @@ fn main() {
     }
 
     // 6. 50,000 Zipf mobile workload with 4-way positive/negative cache + analytics ring!
-    let zipf_50k = load_lines(&format!("{BENCH_DATA_DIR}/mobile_zipf_50k.txt"));
+    let zipf_50k = load_lines(&format!("{}/mobile_zipf_50k.txt", bench_data_dir()));
     let mut cache = DnsCache::new(CacheConfig::default());
     let mut analytics = AnalyticsStore::new(4096);
     let mut unique_seen = HashSet::with_capacity(8192);

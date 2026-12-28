@@ -29,7 +29,7 @@ import java.io.FileOutputStream
 
 /**
  * Headless Compose UI + high-resolution PNG screenshot test suite using Robolectric Native Graphics.
- * Renders all 7 Nullgate screens at realistic modern phone dimensions (412x915dp @ 420dpi ≈ 1080x2400px).
+ * Renders all 8 Nullgate screens at realistic modern phone dimensions (412x915dp @ 420dpi ≈ 1080x2400px).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -44,13 +44,17 @@ class ScreenshotCaptureTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private fun screenshotDir(): File {
+        val envDir = System.getenv("NULLGATE_SCREENSHOT_DIR")?.takeIf { it.isNotBlank() }
+        if (envDir != null) {
+            return File(envDir).apply { mkdirs() }
+        }
         val candidates = listOf(
             File("../docs/screenshots"),
             File("../../docs/screenshots"),
-            File("/home/yash/Bloody/nullgate/docs/screenshots")
+            File("docs/screenshots")
         )
         val dir = candidates.firstOrNull { it.parentFile?.exists() == true }
-            ?: File("/home/yash/Bloody/nullgate/docs/screenshots")
+            ?: File(System.getProperty("java.io.tmpdir"), "nullgate-screenshots")
         dir.mkdirs()
         return dir
     }
@@ -60,6 +64,7 @@ class ScreenshotCaptureTest {
         initialState: NullgateUiState,
         destination: NullgateDestination = NullgateDestination.HOME,
         showSummary: Boolean = false,
+        showApps: Boolean = false,
         assertionText: String
     ) {
         val vm = NullgateViewModel(
@@ -74,7 +79,8 @@ class ScreenshotCaptureTest {
                     state = state,
                     viewModel = vm,
                     initialDestination = destination,
-                    initialShowSummary = showSummary
+                    initialShowSummary = showSummary,
+                    initialShowApps = showApps
                 )
             }
         }
@@ -209,11 +215,36 @@ class ScreenshotCaptureTest {
                 gateStatus = GateStatus.ARMED,
                 config = NullgateConfig(
                     themeMode = ThemeMode.DARK,
-                    firstRunBannerDismissed = true
+                    firstRunBannerDismissed = true,
+                    bypassedPackages = setOf(
+                        "org.thoughtcrime.securesms",
+                        "com.google.android.apps.walletnfcrel"
+                    )
                 )
             ),
             destination = NullgateDestination.SETTINGS,
-            assertionText = "Block response, cache timers, backup"
+            assertionText = "2 apps bypassed"
+        )
+    }
+
+    @Test
+    fun capture08_appsDark() {
+        renderAndCapture(
+            filename = "08-apps-dark.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true,
+                    bypassedPackages = setOf(
+                        "org.thoughtcrime.securesms",
+                        "com.google.android.apps.walletnfcrel"
+                    )
+                )
+            ),
+            destination = NullgateDestination.SETTINGS,
+            showApps = true,
+            assertionText = "Show system apps"
         )
     }
 }

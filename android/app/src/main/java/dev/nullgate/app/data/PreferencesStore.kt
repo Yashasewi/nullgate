@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
 
 private val Context.nullgateDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "nullgate_preferences"
@@ -135,6 +137,12 @@ enum class ThemeMode(val label: String) {
 }
 
 @Serializable
+enum class AppFilterMode(val label: String) {
+    PROTECT_ALL_EXCEPT("All except"),
+    PROTECT_ONLY_SELECTED("Only selected")
+}
+
+@Serializable
 data class NullgateConfig(
     val schemaVersion: Int = 1,
     val upstreamPreset: UpstreamPreset = UpstreamPreset.CLOUDFLARE_DOH,
@@ -155,7 +163,9 @@ data class NullgateConfig(
     val privacyBlur: Boolean = false,
     val firstRunBannerDismissed: Boolean = false,
     val pauseDurationMinutes: Int = 15,
+    val appFilterMode: AppFilterMode = AppFilterMode.PROTECT_ALL_EXCEPT,
     val bypassedPackages: Set<String> = emptySet(),
+    val allowedPackages: Set<String> = emptySet(),
     val startOnBoot: Boolean = false
 ) {
     fun toEngineConfigDto(): EngineConfigDto {
@@ -239,7 +249,9 @@ class PreferencesStore(private val context: Context) {
         val PRIVACY_BLUR = booleanPreferencesKey("privacy_blur")
         val FIRST_RUN_DISMISSED = booleanPreferencesKey("first_run_dismissed")
         val PAUSE_DURATION_MIN = intPreferencesKey("pause_duration_min")
+        val APP_FILTER_MODE = stringPreferencesKey("app_filter_mode")
         val BYPASSED_PACKAGES = stringSetPreferencesKey("bypassed_packages")
+        val ALLOWED_PACKAGES = stringSetPreferencesKey("allowed_packages")
         val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
     }
 
@@ -269,7 +281,11 @@ class PreferencesStore(private val context: Context) {
             privacyBlur = prefs[Keys.PRIVACY_BLUR] ?: false,
             firstRunBannerDismissed = prefs[Keys.FIRST_RUN_DISMISSED] ?: false,
             pauseDurationMinutes = prefs[Keys.PAUSE_DURATION_MIN] ?: 15,
+            appFilterMode = prefs[Keys.APP_FILTER_MODE]
+                ?.let { runCatching { AppFilterMode.valueOf(it) }.getOrNull() }
+                ?: AppFilterMode.PROTECT_ALL_EXCEPT,
             bypassedPackages = prefs[Keys.BYPASSED_PACKAGES] ?: emptySet(),
+            allowedPackages = prefs[Keys.ALLOWED_PACKAGES] ?: emptySet(),
             startOnBoot = prefs[Keys.START_ON_BOOT] ?: false
         )
     }
@@ -301,8 +317,48 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.PRIVACY_BLUR] = config.privacyBlur
             prefs[Keys.FIRST_RUN_DISMISSED] = config.firstRunBannerDismissed
             prefs[Keys.PAUSE_DURATION_MIN] = config.pauseDurationMinutes
+            prefs[Keys.APP_FILTER_MODE] = config.appFilterMode.name
             prefs[Keys.BYPASSED_PACKAGES] = config.bypassedPackages
+            prefs[Keys.ALLOWED_PACKAGES] = config.allowedPackages
             prefs[Keys.START_ON_BOOT] = config.startOnBoot
+        }
+        writeCrossProcessSnapshot(context, config)
+    }
+
+    companion object {
+        private const val SNAPSHOT_FILENAME = "nullgate_config_snapshot.json"
+        private const val SNAPSHOT_TMP_FILENAME = "nullgate_config_snapshot.json.tmp"
+
+        /**
+         * Atomically persists a compact JSON mirror of [NullgateConfig] in `filesDir` so the
+         * separate `:vpn` process always reads fresh settings on tile/boot/pause-timer resume
+         * without relying on single-process DataStore in-memory caches.
+         */
+        fun writeCrossProcessSnapshot(context: Context, config: NullgateConfig) {
+            runCatching {
+                val appContext = context.applicationContext ?: context
+                val dir = appContext.filesDir
+                val tmp = File(dir, SNAPSHOT_TMP_FILENAME)
+                val dest = File(dir, SNAPSHOT_FILENAME)
+                val bytes = NullgateConfig.toJson(config).toByteArray(Charsets.UTF_8)
+                FileOutputStream(tmp).use { out ->
+                    out.write(bytes)
+                    out.fd.sync()
+                }
+                if (!tmp.renameTo(dest)) {
+                    dest.writeBytes(bytes)
+                    tmp.delete()
+                }
+            }
+        }
+
+        fun readCrossProcessSnapshot(context: Context): NullgateConfig? {
+            return runCatching {
+                val appContext = context.applicationContext ?: context
+                val file = File(appContext.filesDir, SNAPSHOT_FILENAME)
+                if (!file.exists()) return null
+                NullgateConfig.fromJson(file.readText(Charsets.UTF_8)).getOrNull()
+            }.getOrNull()
         }
     }
 }

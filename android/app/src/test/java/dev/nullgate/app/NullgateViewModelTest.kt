@@ -1,6 +1,8 @@
 package dev.nullgate.app
 
+import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.BlockMode
+import dev.nullgate.app.data.InstalledAppRecord
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.ThemeMode
@@ -305,5 +307,116 @@ class NullgateViewModelTest {
         val otherVm = NullgateViewModel(autoStartClock = false)
         assertTrue(otherVm.importConfigJson(valid))
         assertEquals(UpstreamPreset.QUAD9_DOH, otherVm.uiState.value.config.upstreamPreset)
+    }
+
+    @Test
+    fun perAppSplitTunnelModesKeepSeparatePackageSetsAndTriggerTunnelRebuild() {
+        var rebuildCount = 0
+        var lastConfig: NullgateConfig? = null
+        val vm = NullgateViewModel(
+            onConfigApplied = { cfg, rebuild ->
+                lastConfig = cfg
+                if (rebuild) rebuildCount++
+            },
+            autoStartClock = false,
+            tunnelRebuildDebounceMs = 0L
+        )
+
+        // Default: Protect all except
+        assertEquals(AppFilterMode.PROTECT_ALL_EXCEPT, vm.uiState.value.config.appFilterMode)
+        assertEquals("All apps protected", vm.uiState.value.appExceptionsSummary())
+
+        // Bypass Signal in All-except mode
+        vm.toggleAppProtection("org.thoughtcrime.securesms")
+        assertFalse(vm.uiState.value.isAppProtected("org.thoughtcrime.securesms"))
+        assertTrue(vm.uiState.value.isAppProtected("com.android.chrome"))
+        assertEquals("1 app bypassed", vm.uiState.value.appExceptionsSummary())
+        assertEquals(1, rebuildCount)
+
+        // Switch to Only-selected mode: bypassed apps must NOT accidentally become the only protected apps
+        vm.setAppFilterMode(AppFilterMode.PROTECT_ONLY_SELECTED)
+        assertEquals(AppFilterMode.PROTECT_ONLY_SELECTED, vm.uiState.value.config.appFilterMode)
+        assertTrue(vm.uiState.value.config.allowedPackages.isEmpty())
+        assertEquals("No apps selected", vm.uiState.value.appExceptionsSummary())
+        assertEquals(2, rebuildCount)
+
+        // Turn on Chrome in Only-selected mode
+        vm.toggleAppProtection("com.android.chrome")
+        assertTrue(vm.uiState.value.isAppProtected("com.android.chrome"))
+        assertFalse(vm.uiState.value.isAppProtected("org.thoughtcrime.securesms"))
+        assertEquals("1 app protected", vm.uiState.value.appExceptionsSummary())
+        assertEquals(3, rebuildCount)
+        assertEquals(setOf("com.android.chrome"), lastConfig?.allowedPackages)
+
+        // JSON export/import round-trips appFilterMode, bypassedPackages, and allowedPackages
+        val exported = vm.exportConfigJson()
+        val restored = NullgateConfig.fromJson(exported).getOrThrow()
+        assertEquals(AppFilterMode.PROTECT_ONLY_SELECTED, restored.appFilterMode)
+        assertEquals(setOf("org.thoughtcrime.securesms"), restored.bypassedPackages)
+        assertEquals(setOf("com.android.chrome"), restored.allowedPackages)
+    }
+
+    @Test
+    fun appSearchAndSystemAppFilterHideBackgroundServicesByDefault() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                installedApps = listOf(
+                    dev.nullgate.app.state.InstalledAppItem("com.android.chrome", "Chrome", bypassed = false),
+                    dev.nullgate.app.state.InstalledAppItem("com.bank.mobile", "Acme Bank", bypassed = false),
+                    dev.nullgate.app.state.InstalledAppItem(
+                        "com.google.android.gms",
+                        "Google Play services",
+                        bypassed = false,
+                        isSystemApp = true
+                    )
+                )
+            ),
+            autoStartClock = false
+        )
+
+        // Default hides system apps
+        val defaultList = vm.uiState.value.filteredInstalledApps()
+        assertEquals(2, defaultList.size)
+        assertTrue(defaultList.none { it.isSystemApp })
+
+        // Enabling Show system apps reveals background Android services
+        vm.setShowSystemApps(true)
+        assertEquals(3, vm.uiState.value.filteredInstalledApps().size)
+
+        // Search matches label or packageName case-insensitively
+        vm.setAppsSearchQuery("gms")
+        val matches = vm.uiState.value.filteredInstalledApps()
+        assertEquals(1, matches.size)
+        assertEquals("com.google.android.gms", matches.first().packageName)
+    }
+
+    @Test
+    fun applyLoadedInstalledApps_prunesUninstalledPackagesAndTriggersRebuild() {
+        var rebuilds = 0
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                config = NullgateConfig(
+                    appFilterMode = AppFilterMode.PROTECT_ALL_EXCEPT,
+                    bypassedPackages = setOf("com.android.chrome", "com.removed.app"),
+                    allowedPackages = setOf("com.removed.app", "com.bank.mobile")
+                )
+            ),
+            onConfigApplied = { _, rebuild -> if (rebuild) rebuilds++ },
+            autoStartClock = false,
+            tunnelRebuildDebounceMs = 0L
+        )
+
+        vm.applyLoadedInstalledApps(
+            listOf(
+                InstalledAppRecord("com.android.chrome", "Chrome", isSystemApp = false),
+                InstalledAppRecord("com.bank.mobile", "Acme Bank", isSystemApp = false)
+            )
+        )
+
+        assertEquals(setOf("com.android.chrome"), vm.uiState.value.config.bypassedPackages)
+        assertEquals(setOf("com.bank.mobile"), vm.uiState.value.config.allowedPackages)
+        assertEquals("1 app bypassed", vm.uiState.value.appExceptionsSummary())
+        assertEquals(1, rebuilds)
+        assertFalse(vm.uiState.value.isLoadingApps)
     }
 }
