@@ -16,6 +16,7 @@ import dev.nullgate.app.vpn.DomainLookupResultDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.PrivateDnsStatus
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pure reactive state container for Nullgate. Can run backed by DataStore/Room in production
@@ -37,17 +39,35 @@ class NullgateViewModel(
     private val tunnelRebuildDebounceMs: Long = 350L
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(initialState.syncAppBypassFlags())
+    private val _uiState = MutableStateFlow(
+        if (installedAppsSource != null) {
+            initialState.copy(installedApps = emptyList(), isLoadingApps = true).syncAppBypassFlags()
+        } else {
+            initialState.syncAppBypassFlags()
+        }
+    )
     val uiState: StateFlow<NullgateUiState> = _uiState.asStateFlow()
+
+    private val hasLocalConfigEdit = AtomicBoolean(false)
+    private val persistChannel = Channel<NullgateConfig>(Channel.CONFLATED)
 
     private var pauseTickerJob: Job? = null
     private var tunnelRebuildJob: Job? = null
+    private var refreshAppsJob: Job? = null
 
     init {
         if (preferencesStore != null) {
+            // Load persisted config once on startup (never overwrite newer rapid in-memory edits)
             viewModelScope.launch {
-                preferencesStore.configFlow.collect { stored ->
+                val stored = runCatching { preferencesStore.currentConfig() }.getOrNull()
+                if (stored != null && !hasLocalConfigEdit.get()) {
                     _uiState.update { it.copy(config = stored).syncAppBypassFlags() }
+                }
+            }
+            // Single serialized conflated writer guarantees rapid taps persist in order
+            viewModelScope.launch {
+                for (cfg in persistChannel) {
+                    runCatching { preferencesStore.saveConfig(cfg) }
                 }
             }
         }
@@ -422,24 +442,56 @@ class NullgateViewModel(
 
     fun refreshInstalledApps() {
         val source = installedAppsSource ?: return
-        viewModelScope.launch {
+        refreshAppsJob?.cancel()
+        refreshAppsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingApps = true) }
             val loaded = runCatching { source.loadInstalledApps() }.getOrNull()
-            _uiState.update { state ->
-                if (loaded != null && loaded.isNotEmpty()) {
-                    val items = loaded.map { rec ->
-                        InstalledAppItem(
-                            packageName = rec.packageName,
-                            label = rec.label,
-                            bypassed = !state.isAppProtected(rec.packageName),
-                            isSystemApp = rec.isSystemApp
-                        )
-                    }
-                    state.copy(installedApps = items, isLoadingApps = false)
-                } else {
-                    state.copy(isLoadingApps = false).syncAppBypassFlags()
-                }
+            if (loaded != null) {
+                applyLoadedInstalledApps(loaded)
+            } else {
+                _uiState.update { it.copy(isLoadingApps = false).syncAppBypassFlags() }
             }
+        }
+    }
+
+    internal fun applyLoadedInstalledApps(records: List<dev.nullgate.app.data.InstalledAppRecord>) {
+        val installedSet = records.map { it.packageName }.toSet()
+        var prunedConfig: NullgateConfig? = null
+
+        _uiState.update { state ->
+            // Prune uninstalled packages from persisted split-tunnel sets so counts stay accurate
+            val nextConfig = if (installedSet.isNotEmpty()) {
+                val prunedBypassed = state.config.bypassedPackages.filter { it in installedSet }.toSet()
+                val prunedAllowed = state.config.allowedPackages.filter { it in installedSet }.toSet()
+                if (prunedBypassed != state.config.bypassedPackages ||
+                    prunedAllowed != state.config.allowedPackages
+                ) {
+                    state.config.copy(
+                        bypassedPackages = prunedBypassed,
+                        allowedPackages = prunedAllowed
+                    ).also { prunedConfig = it }
+                } else {
+                    state.config
+                }
+            } else {
+                state.config
+            }
+
+            val updatedState = state.copy(config = nextConfig)
+            val items = records.map { rec ->
+                InstalledAppItem(
+                    packageName = rec.packageName,
+                    label = rec.label,
+                    bypassed = !updatedState.isAppProtected(rec.packageName),
+                    isSystemApp = rec.isSystemApp
+                )
+            }
+            updatedState.copy(installedApps = items, isLoadingApps = false)
+        }
+
+        prunedConfig?.let { cfg ->
+            persistConfig(cfg)
+            scheduleTunnelRebuild(cfg)
         }
     }
 
@@ -657,9 +709,8 @@ class NullgateViewModel(
     )
 
     private fun persistConfig(config: NullgateConfig) {
-        val store = preferencesStore ?: return
-        viewModelScope.launch {
-            store.saveConfig(config)
-        }
+        hasLocalConfigEdit.set(true)
+        if (preferencesStore == null) return
+        persistChannel.trySend(config)
     }
 }

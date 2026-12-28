@@ -1,5 +1,6 @@
 package dev.nullgate.app.data
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -67,16 +68,24 @@ class PackageManagerAppsSource(
         for (app in apps) {
             val pkg = app.packageName
             if (pkg.isNullOrBlank() || pkg == selfPkg) continue
+            val isFlagSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val hasLauncher = pkg in launcherPackages
+            val isSystemOnly = isFlagSystem && !hasLauncher
+            // Skip non-networked system overlays/RROs so "Show system apps" stays actionable
+            if (isSystemOnly) {
+                val hasInternet = runCatching {
+                    pm.checkPermission(Manifest.permission.INTERNET, pkg) == PackageManager.PERMISSION_GRANTED
+                }.getOrDefault(false)
+                if (!hasInternet) continue
+            }
             val label = runCatching { pm.getApplicationLabel(app).toString().trim() }
                 .getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?: pkg
-            val isFlagSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-            val hasLauncher = pkg in launcherPackages
             recordsByPackage[pkg] = InstalledAppRecord(
                 packageName = pkg,
                 label = label,
-                isSystemApp = isFlagSystem && !hasLauncher
+                isSystemApp = isSystemOnly
             )
         }
 
@@ -121,12 +130,13 @@ object AppIconCache {
     suspend fun load(
         context: Context,
         packageName: String,
-        sizePx: Int = 96
+        sizePx: Int = 108
     ): ImageBitmap? {
         cache.get(packageName)?.let { return it }
+        val appContext = context.applicationContext ?: context
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val drawable = context.packageManager.getApplicationIcon(packageName)
+                val drawable = appContext.packageManager.getApplicationIcon(packageName)
                 drawableToImageBitmap(drawable, sizePx)
             }.getOrNull()
         }
@@ -137,11 +147,12 @@ object AppIconCache {
     }
 
     private fun drawableToImageBitmap(drawable: Drawable, sizePx: Int): ImageBitmap {
-        val target = sizePx.coerceIn(48, 128)
+        val target = sizePx.coerceIn(48, 144)
+        val mutated = drawable.constantState?.newDrawable()?.mutate() ?: drawable.mutate()
         val bitmap = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, target, target)
-        drawable.draw(canvas)
+        mutated.setBounds(0, 0, target, target)
+        mutated.draw(canvas)
         return bitmap.asImageBitmap()
     }
 }

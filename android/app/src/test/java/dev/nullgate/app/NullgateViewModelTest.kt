@@ -2,6 +2,7 @@ package dev.nullgate.app
 
 import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.BlockMode
+import dev.nullgate.app.data.InstalledAppRecord
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.ThemeMode
@@ -387,5 +388,35 @@ class NullgateViewModelTest {
         val matches = vm.uiState.value.filteredInstalledApps()
         assertEquals(1, matches.size)
         assertEquals("com.google.android.gms", matches.first().packageName)
+    }
+
+    @Test
+    fun applyLoadedInstalledApps_prunesUninstalledPackagesAndTriggersRebuild() {
+        var rebuilds = 0
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                config = NullgateConfig(
+                    appFilterMode = AppFilterMode.PROTECT_ALL_EXCEPT,
+                    bypassedPackages = setOf("com.android.chrome", "com.removed.app"),
+                    allowedPackages = setOf("com.removed.app", "com.bank.mobile")
+                )
+            ),
+            onConfigApplied = { _, rebuild -> if (rebuild) rebuilds++ },
+            autoStartClock = false,
+            tunnelRebuildDebounceMs = 0L
+        )
+
+        vm.applyLoadedInstalledApps(
+            listOf(
+                InstalledAppRecord("com.android.chrome", "Chrome", isSystemApp = false),
+                InstalledAppRecord("com.bank.mobile", "Acme Bank", isSystemApp = false)
+            )
+        )
+
+        assertEquals(setOf("com.android.chrome"), vm.uiState.value.config.bypassedPackages)
+        assertEquals(setOf("com.bank.mobile"), vm.uiState.value.config.allowedPackages)
+        assertEquals("1 app bypassed", vm.uiState.value.appExceptionsSummary())
+        assertEquals(1, rebuilds)
+        assertFalse(vm.uiState.value.isLoadingApps)
     }
 }

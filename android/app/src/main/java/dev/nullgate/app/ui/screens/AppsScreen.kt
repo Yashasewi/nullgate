@@ -3,6 +3,7 @@ package dev.nullgate.app.ui.screens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,11 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -81,14 +86,34 @@ fun AppsScreen(
 ) {
     val colors = NullgateTheme.colors
     val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
     val mode = state.config.appFilterMode
+
+    // Snapshot initially configured exceptions/selections once per mode so they surface first on
+    // long 100+ app lists without jumping around mid-tap as the user toggles switches.
+    val initialPriorityPackages = remember(mode) {
+        when (mode) {
+            AppFilterMode.PROTECT_ALL_EXCEPT -> state.config.bypassedPackages
+            AppFilterMode.PROTECT_ONLY_SELECTED -> state.config.allowedPackages
+        }
+    }
 
     val filteredApps = remember(
         state.installedApps,
         state.appsSearchQuery,
-        state.showSystemApps
+        state.showSystemApps,
+        initialPriorityPackages
     ) {
-        state.filteredInstalledApps()
+        val base = state.filteredInstalledApps()
+        if (initialPriorityPackages.isEmpty() || state.appsSearchQuery.isNotBlank()) {
+            base
+        } else {
+            base.sortedWith(
+                compareByDescending<InstalledAppItem> { it.packageName in initialPriorityPackages }
+                    .thenBy { it.isSystemApp }
+                    .thenBy { it.label.lowercase() }
+            )
+        }
     }
 
     val systemAppCount = remember(state.installedApps) {
@@ -99,8 +124,9 @@ fun AppsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas)
+            .imePadding()
     ) {
-        // Optically flush back chevron + Apps heading + quiet active count
+        // Pinned top bar: optically flush < chevron + Apps heading + tabular active count
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -109,6 +135,9 @@ fun AppsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -127,20 +156,22 @@ fun AppsScreen(
                     text = "Apps",
                     style = NullgateTextStyles.TopBarTitle.copy(fontSize = 19.sp),
                     color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.offset(x = (-14).dp)
                 )
             }
 
             Text(
                 text = state.appsHeaderCountLabel(),
-                style = NullgateTextStyles.Caption,
+                style = NullgateTextStyles.CaptionTnum,
                 color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        // Clean >= 48dp rounded search bar matching ActivityScreen
+        // Pinned >= 48dp rounded search bar matching ActivityScreen (entire bar focuses input)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -148,6 +179,10 @@ fun AppsScreen(
                 .defaultMinSize(minHeight = 48.dp)
                 .clip(NullgateRadii.FieldShape)
                 .background(colors.surfaceSubtle)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { searchFocusRequester.requestFocus() }
                 .padding(start = 14.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -175,6 +210,7 @@ fun AppsScreen(
                     keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(searchFocusRequester)
                         .semantics { contentDescription = "Search installed apps" }
                 )
             }
@@ -190,141 +226,147 @@ fun AppsScreen(
                 ) {
                     Text(
                         text = "Clear",
-                        style = NullgateTextStyles.Caption,
+                        style = NullgateTextStyles.ButtonSmall,
                         color = colors.textSecondary
                     )
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Split-tunnel mode selector: All except | Only selected
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-        ) {
-            CalmSegmentedControl(
-                options = AppFilterMode.entries,
-                selected = mode,
-                labelFor = { it.label },
-                onSelect = onSelectAppFilterMode
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = when (mode) {
-                    AppFilterMode.PROTECT_ALL_EXCEPT ->
-                        "All apps are protected unless turned off below."
-                    AppFilterMode.PROTECT_ONLY_SELECTED ->
-                        "Only apps turned on below are filtered by Nullgate."
-                },
-                style = NullgateTextStyles.Caption,
-                color = colors.textSecondary
-            )
-        }
-
-        // Honest fallback notice when user selects allowlist mode with 0 apps turned on
-        if (mode == AppFilterMode.PROTECT_ONLY_SELECTED && state.config.allowedPackages.isEmpty()) {
-            Spacer(modifier = Modifier.height(12.dp))
-            CalmNoticeSurface(
-                title = "Choose apps to protect",
-                body = "Turn on at least one app below. Until then, protection still applies to all apps.",
-                tone = NoticeTone.NEUTRAL,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Quiet full-row system apps toggle
-        if (systemAppCount > 0) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .defaultMinSize(minHeight = 56.dp)
-                    .toggleable(
-                        value = state.showSystemApps,
-                        role = Role.Switch,
-                        onValueChange = onToggleShowSystemApps
-                    )
-                    .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Show system apps",
-                        style = NullgateTextStyles.RowTitle,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "$systemAppCount background Android services",
-                        style = NullgateTextStyles.Caption,
-                        color = colors.textSecondary
-                    )
-                }
-                CalmSwitch(
-                    checked = state.showSystemApps,
-                    onCheckedChange = null
-                )
-            }
-        }
-
-        CalmHairline(modifier = Modifier.padding(horizontal = 24.dp))
-
-        // Scrollable app list with gentle bottom canvas fade scrim
+        // Scrollable controls + app list with gentle bottom fade scrim (keeps keyboard view roomy)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            if (state.isLoadingApps && filteredApps.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Loading installed apps…",
-                        style = NullgateTextStyles.BodySmall,
-                        color = colors.textSecondary
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = 6.dp,
+                    bottom = 56.dp
+                )
+            ) {
+                // Split-tunnel mode selector: All except | Only selected
+                item(key = "mode_selector") {
+                    CalmSegmentedControl(
+                        options = AppFilterMode.entries,
+                        selected = mode,
+                        labelFor = { it.label },
+                        onSelect = onSelectAppFilterMode
                     )
-                }
-            } else if (filteredApps.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (state.appsSearchQuery.isBlank()) {
-                            "No apps found on this device."
-                        } else {
-                            "No apps match \"${state.appsSearchQuery.trim()}\"."
+                        text = when (mode) {
+                            AppFilterMode.PROTECT_ALL_EXCEPT ->
+                                "All apps are protected unless turned off below."
+                            AppFilterMode.PROTECT_ONLY_SELECTED ->
+                                "Only apps turned on below are filtered by Nullgate."
                         },
-                        style = NullgateTextStyles.BodySmall,
+                        style = NullgateTextStyles.Caption,
                         color = colors.textSecondary
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 24.dp,
-                        end = 24.dp,
-                        top = 4.dp,
-                        bottom = 56.dp
-                    )
-                ) {
+
+                // Honest fallback notice when user selects allowlist mode with 0 apps turned on
+                if (mode == AppFilterMode.PROTECT_ONLY_SELECTED && state.config.allowedPackages.isEmpty()) {
+                    item(key = "empty_allowlist_notice") {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        CalmNoticeSurface(
+                            title = "Choose apps to protect",
+                            body = "Turn on at least one app below. Until then, protection still applies to all apps.",
+                            tone = NoticeTone.NEUTRAL
+                        )
+                    }
+                }
+
+                // Quiet full-row system apps toggle
+                if (systemAppCount > 0) {
+                    item(key = "system_apps_toggle") {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .toggleable(
+                                    value = state.showSystemApps,
+                                    role = Role.Switch,
+                                    onValueChange = onToggleShowSystemApps
+                                )
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Show system apps",
+                                    style = NullgateTextStyles.RowTitle,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "$systemAppCount background Android services",
+                                    style = NullgateTextStyles.Caption,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            CalmSwitch(
+                                checked = state.showSystemApps,
+                                onCheckedChange = null
+                            )
+                        }
+                    }
+                }
+
+                // Visual breathing room + quiet section anchor separating controls from app list
+                item(key = "apps_divider") {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    CalmHairline()
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                if (state.isLoadingApps && filteredApps.isEmpty()) {
+                    item(key = "loading_state") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Loading installed apps…",
+                                style = NullgateTextStyles.BodySmall,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
+                } else if (filteredApps.isEmpty()) {
+                    item(key = "empty_state") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (state.appsSearchQuery.isBlank()) {
+                                    "No apps found on this device."
+                                } else {
+                                    "No apps match \"${state.appsSearchQuery.trim()}\"."
+                                },
+                                style = NullgateTextStyles.BodySmall,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
+                } else {
                     itemsIndexed(
                         items = filteredApps,
                         key = { _, app -> app.packageName }
@@ -333,8 +375,9 @@ fun AppsScreen(
                         val isProtected = state.isAppProtected(app.packageName)
                         AppSplitTunnelRow(
                             app = app,
+                            mode = mode,
                             isProtected = isProtected,
-                            showPackageHint = state.showSystemApps || state.appsSearchQuery.isNotBlank(),
+                            showSystemBadge = state.showSystemApps && app.isSystemApp,
                             onToggle = { onToggleAppProtection(app.packageName) }
                         )
                     }
@@ -359,11 +402,22 @@ fun AppsScreen(
 @Composable
 private fun AppSplitTunnelRow(
     app: InstalledAppItem,
+    mode: AppFilterMode,
     isProtected: Boolean,
-    showPackageHint: Boolean,
+    showSystemBadge: Boolean,
     onToggle: () -> Unit
 ) {
     val colors = NullgateTheme.colors
+    val isExplicitBypass = mode == AppFilterMode.PROTECT_ALL_EXCEPT && !isProtected
+
+    val statusText = when {
+        isProtected && showSystemBadge -> "Protected (System)"
+        isProtected -> "Protected"
+        isExplicitBypass && showSystemBadge -> "Bypassed (System)"
+        isExplicitBypass -> "Bypassed"
+        showSystemBadge -> "Not selected (System)"
+        else -> "Not selected"
+    }
 
     Row(
         modifier = Modifier
@@ -395,13 +449,9 @@ private fun AppSplitTunnelRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = when {
-                    !isProtected -> "Bypassed"
-                    showPackageHint && app.isSystemApp -> "Protected (System)"
-                    else -> "Protected"
-                },
+                text = statusText,
                 style = NullgateTextStyles.Caption,
-                color = if (isProtected) colors.textSecondary else colors.amber,
+                color = if (isExplicitBypass) colors.amber else colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -421,13 +471,14 @@ private fun AppIconBadge(
 ) {
     val colors = NullgateTheme.colors
     val context = LocalContext.current
+    val iconSizePx = with(LocalDensity.current) { 36.dp.roundToPx() }
     var iconBitmap by remember(packageName) {
         mutableStateOf<ImageBitmap?>(AppIconCache.peek(packageName))
     }
 
-    LaunchedEffect(packageName) {
+    LaunchedEffect(packageName, iconSizePx) {
         if (iconBitmap == null) {
-            iconBitmap = AppIconCache.load(context, packageName)
+            iconBitmap = AppIconCache.load(context, packageName, sizePx = iconSizePx)
         }
     }
 

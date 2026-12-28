@@ -141,7 +141,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshTrustChecks()
-        viewModel.refreshInstalledApps()
         notifyUiPresence(active = true)
     }
 
@@ -172,6 +171,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun notifyUiPresence(active: Boolean) {
+        // Never spawn the :vpn process while protection is OFF
+        if (!::viewModel.isInitialized || viewModel.uiState.value.gateStatus == GateStatus.OFF) {
+            return
+        }
         val intent = Intent(this, NullgateVpnService::class.java).apply {
             action = NullgateVpnService.ACTION_SET_UI_ACTIVE
             putExtra(NullgateVpnService.EXTRA_UI_ACTIVE, active)
@@ -181,11 +184,11 @@ class MainActivity : ComponentActivity() {
 
     private fun syncLiveVpnConfig(config: NullgateConfig, rebuildTunnel: Boolean) {
         if (!::viewModel.isInitialized) return
-        if (viewModel.uiState.value.gateStatus != GateStatus.ARMED) return
-        val action = if (rebuildTunnel) {
-            NullgateVpnService.ACTION_REBUILD_TUN
-        } else {
-            NullgateVpnService.ACTION_UPDATE_CONFIG
+        val status = viewModel.uiState.value.gateStatus
+        if (status == GateStatus.OFF) return
+        val action = when {
+            status == GateStatus.ARMED && rebuildTunnel -> NullgateVpnService.ACTION_REBUILD_TUN
+            else -> NullgateVpnService.ACTION_UPDATE_CONFIG
         }
         val intent = Intent(this, NullgateVpnService::class.java).apply {
             this.action = action

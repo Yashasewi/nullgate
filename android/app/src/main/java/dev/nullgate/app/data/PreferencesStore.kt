@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
 
 private val Context.nullgateDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "nullgate_preferences"
@@ -319,6 +321,44 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.BYPASSED_PACKAGES] = config.bypassedPackages
             prefs[Keys.ALLOWED_PACKAGES] = config.allowedPackages
             prefs[Keys.START_ON_BOOT] = config.startOnBoot
+        }
+        writeCrossProcessSnapshot(context, config)
+    }
+
+    companion object {
+        private const val SNAPSHOT_FILENAME = "nullgate_config_snapshot.json"
+        private const val SNAPSHOT_TMP_FILENAME = "nullgate_config_snapshot.json.tmp"
+
+        /**
+         * Atomically persists a compact JSON mirror of [NullgateConfig] in `filesDir` so the
+         * separate `:vpn` process always reads fresh settings on tile/boot/pause-timer resume
+         * without relying on single-process DataStore in-memory caches.
+         */
+        fun writeCrossProcessSnapshot(context: Context, config: NullgateConfig) {
+            runCatching {
+                val appContext = context.applicationContext ?: context
+                val dir = appContext.filesDir
+                val tmp = File(dir, SNAPSHOT_TMP_FILENAME)
+                val dest = File(dir, SNAPSHOT_FILENAME)
+                val bytes = NullgateConfig.toJson(config).toByteArray(Charsets.UTF_8)
+                FileOutputStream(tmp).use { out ->
+                    out.write(bytes)
+                    out.fd.sync()
+                }
+                if (!tmp.renameTo(dest)) {
+                    dest.writeBytes(bytes)
+                    tmp.delete()
+                }
+            }
+        }
+
+        fun readCrossProcessSnapshot(context: Context): NullgateConfig? {
+            return runCatching {
+                val appContext = context.applicationContext ?: context
+                val file = File(appContext.filesDir, SNAPSHOT_FILENAME)
+                if (!file.exists()) return null
+                NullgateConfig.fromJson(file.readText(Charsets.UTF_8)).getOrNull()
+            }.getOrNull()
         }
     }
 }

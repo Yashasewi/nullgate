@@ -85,9 +85,14 @@ fun NullgateRootScreen(
     var showApps by remember(initialShowApps) { mutableStateOf(initialShowApps) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val closeApps = {
+        viewModel.setAppsSearchQuery("")
+        showApps = false
+    }
+
     // System Back navigation for Pre-VPN modal, Apps screen & Today's summary detail view
     BackHandler(enabled = showApps && !state.showPreVpnDisclosure) {
-        showApps = false
+        closeApps()
     }
     BackHandler(enabled = showSummary && !showApps && !state.showPreVpnDisclosure) {
         showSummary = false
@@ -158,7 +163,7 @@ fun NullgateRootScreen(
                 if (showApps) {
                     AppsScreen(
                         state = state,
-                        onBack = { showApps = false },
+                        onBack = closeApps,
                         onSearchChanged = { viewModel.setAppsSearchQuery(it) },
                         onSelectAppFilterMode = { viewModel.setAppFilterMode(it) },
                         onToggleShowSystemApps = { viewModel.setShowSystemApps(it) },
