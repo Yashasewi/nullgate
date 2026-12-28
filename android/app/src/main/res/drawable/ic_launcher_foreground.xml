@@ -4,22 +4,16 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Nullgate Swiss Privacy-Vault shield + Ø portal in Vault Violet & NetShield Emerald -->
-    <path
-        android:fillColor="#24232F"
-        android:pathData="M54,23 L78,33 L76,56 C74,71 65,79 54,84 C43,79 34,71 32,56 L30,33 Z"
-        android:strokeWidth="4.2"
-        android:strokeColor="#6D4AFF"
-        android:strokeLineJoin="round" />
+    <!-- Minimal Nullgate Ø portal mark centered inside 66dp adaptive safe zone -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,43 A10.5,10.5 0 1,1 53.99,43 Z"
-        android:strokeWidth="3.8"
-        android:strokeColor="#2CFFCC" />
+        android:pathData="M54,38 A16,16 0 1,1 53.99,38 Z"
+        android:strokeWidth="5.2"
+        android:strokeColor="#2AE0B0" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M45.5,62 L62.5,45"
-        android:strokeWidth="3.8"
-        android:strokeColor="#2CFFCC"
+        android:pathData="M41,67 L67,41"
+        android:strokeWidth="5.2"
+        android:strokeColor="#2AE0B0"
         android:strokeLineCap="round" />
 </vector>
