@@ -1,0 +1,191 @@
+package dev.nullgate.app.state
+
+import dev.nullgate.app.data.CustomRuleEntity
+import dev.nullgate.app.data.FilterListEntity
+import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.NullgateDatabase
+import dev.nullgate.app.data.SampleTelemetry
+import dev.nullgate.app.vpn.DomainLookupResultDto
+
+enum class GateStatus {
+    OFF,
+    ARMED,
+    PAUSED
+}
+
+enum class QueryOutcome(val label: String) {
+    BLOCKED("Blocked"),
+    CACHED("Cached"),
+    ALLOWED("Allowed")
+}
+
+enum class ActivityFilter(val label: String) {
+    ALL("All"),
+    BLOCKED("Blocked"),
+    CACHED("Cached"),
+    ALLOWED("Allowed")
+}
+
+enum class RuleProfilePreset(val label: String, val subtitle: String, val ruleEstimate: String) {
+    BALANCED("Balanced", "OISD Big + HaGeZi", "420k rules"),
+    STRICT("Strict", "All 3 lists enabled", "468k rules"),
+    MINIMAL("Minimal", "OISD Big only", "249k rules")
+}
+
+data class QueryItem(
+    val id: Long,
+    val domain: String,
+    val qtype: String,
+    val outcome: QueryOutcome,
+    val listName: String,
+    val latencyUs: Long,
+    val timeLabel: String
+)
+
+data class HourlyTrafficPoint(
+    val hour: Int,
+    val blocked: Long,
+    val cached: Long,
+    val allowed: Long
+) {
+    val total: Long get() = blocked + cached + allowed
+}
+
+data class ListAttributionItem(
+    val name: String,
+    val hits: Long,
+    val share: Float
+)
+
+data class TopDomainItem(
+    val domain: String,
+    val hits: Long,
+    val listName: String
+)
+
+data class LatencyBucket(
+    val label: String,
+    val count: Long,
+    val isLocal: Boolean
+)
+
+data class InstalledAppItem(
+    val packageName: String,
+    val label: String,
+    val bypassed: Boolean
+)
+
+data class UndoOverrideAction(
+    val domain: String,
+    val newAction: String, // "allow" or "deny"
+    val previousRule: CustomRuleEntity?,
+    val previousOutcome: QueryOutcome,
+    val previousListName: String
+)
+
+data class SyncProgressState(
+    val isSyncing: Boolean = false,
+    val statusText: String = "",
+    val progress: Float = 0f
+)
+
+data class NullgateUiState(
+    val gateStatus: GateStatus = GateStatus.ARMED,
+    val pauseRemainingSec: Int = 0,
+    val pauseIndefinite: Boolean = false,
+    val showPausePicker: Boolean = false,
+    val showPreVpnDisclosure: Boolean = false,
+    val config: NullgateConfig = NullgateConfig(),
+
+    // Non-happy-path Trust Flags (SolCard 15 Status Screens discipline)
+    val privateDnsConflict: Boolean = false,
+    val privateDnsSpecifier: String? = null,
+    val batteryRestricted: Boolean = false,
+    val upstreamDegraded: Boolean = false,
+    val upstreamErrorMessage: String? = null,
+
+    // Live Telemetry Counters
+    val totalQueries: Long = 16_310L,
+    val blockedQueries: Long = 4_962L,
+    val cachedQueries: Long = 9_140L,
+    val allowedQueries: Long = 2_208L,
+    val dbRules: Long = 420_330L,
+    val dbMmapBytes: Long = 16_392_870L,
+    val engineRssMb: Double = 19.8,
+    val medianLatencyMs: Double = 0.4,
+    val p95LatencyMs: Double = 14.2,
+    val lastSyncLabel: String = "Synced 18m ago",
+
+    // Charts & Breakdowns
+    val hourly24h: List<HourlyTrafficPoint> = SampleTelemetry.defaultHourly24h(),
+    val queries: List<QueryItem> = SampleTelemetry.defaultQueries(),
+    val activityFilter: ActivityFilter = ActivityFilter.ALL,
+    val activitySearch: String = "",
+    val filterLists: List<FilterListEntity> = NullgateDatabase.DEFAULT_FILTER_LISTS,
+    val customRules: List<CustomRuleEntity> = SampleTelemetry.defaultCustomRules(),
+    val installedApps: List<InstalledAppItem> = SampleTelemetry.defaultInstalledApps(),
+    val listAttribution: List<ListAttributionItem> = SampleTelemetry.defaultListAttribution(),
+    val topBlockedDomains: List<TopDomainItem> = SampleTelemetry.defaultTopBlockedDomains(),
+    val qtypeCounts: Map<String, Long> = mapOf(
+        "A" to 7_410L,
+        "AAAA" to 5_890L,
+        "HTTPS" to 2_640L,
+        "OTHER" to 370L
+    ),
+    val latencyBuckets: List<LatencyBucket> = SampleTelemetry.defaultLatencyBuckets(),
+
+    // Interactive helpers
+    val syncProgress: SyncProgressState = SyncProgressState(),
+    val domainTestInput: String = "",
+    val domainTestResult: DomainLookupResultDto? = null,
+    val pendingUndo: UndoOverrideAction? = null,
+    val transientMessage: String? = null
+) {
+    val blockRatePct: Double
+        get() = if (totalQueries == 0L) 0.0 else (blockedQueries * 100.0) / totalQueries
+
+    val cacheHitPct: Double
+        get() = if (totalQueries == 0L) 0.0 else (cachedQueries * 100.0) / totalQueries
+
+    /**
+     * Every blocked or locally cached query avoids waking the cellular/Wi-Fi modem for a DNS
+     * round-trip. Conservative Cohort-of-One estimate: 1 radio tail avoidance per ~3 local hits.
+     */
+    val radioWakeupsSaved: Long
+        get() = ((blockedQueries + cachedQueries) * 0.34).toLong()
+
+    val blockedFraction: Float
+        get() = if (totalQueries == 0L) 0f else blockedQueries.toFloat() / totalQueries.toFloat()
+
+    val cachedFraction: Float
+        get() = if (totalQueries == 0L) 0f else cachedQueries.toFloat() / totalQueries.toFloat()
+
+    val allowedFraction: Float
+        get() = if (totalQueries == 0L) 0f else allowedQueries.toFloat() / totalQueries.toFloat()
+
+    val formattedPauseClock: String
+        get() {
+            if (pauseIndefinite) return "Until restart"
+            val mins = pauseRemainingSec / 60
+            val secs = pauseRemainingSec % 60
+            return "%02d:%02d".format(mins, secs)
+        }
+
+    val filteredQueries: List<QueryItem>
+        get() {
+            val q = activitySearch.trim().lowercase()
+            return queries.filter { item ->
+                val matchesFilter = when (activityFilter) {
+                    ActivityFilter.ALL -> true
+                    ActivityFilter.BLOCKED -> item.outcome == QueryOutcome.BLOCKED
+                    ActivityFilter.CACHED -> item.outcome == QueryOutcome.CACHED
+                    ActivityFilter.ALLOWED -> item.outcome == QueryOutcome.ALLOWED
+                }
+                val matchesSearch = q.isEmpty() ||
+                    item.domain.lowercase().contains(q) ||
+                    item.listName.lowercase().contains(q) ||
+                    item.qtype.lowercase().contains(q)
+                matchesFilter && matchesSearch
+            }
+        }
+}

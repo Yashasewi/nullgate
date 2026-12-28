@@ -1,0 +1,18 @@
+# Build outputs
+/rust/target/
+*.so
+*.ngdb
+*.profraw
+*.profdata
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+.idea/
+.DS_Store
+*.jks
+*.keystore
+!android/gradle/wrapper/gradle-wrapper.jar

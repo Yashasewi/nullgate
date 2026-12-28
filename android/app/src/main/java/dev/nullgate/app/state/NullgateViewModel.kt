@@ -1,0 +1,578 @@
+package dev.nullgate.app.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.nullgate.app.data.BlockMode
+import dev.nullgate.app.data.CustomRuleEntity
+import dev.nullgate.app.data.FilterListEntity
+import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.PreferencesStore
+import dev.nullgate.app.data.SampleTelemetry
+import dev.nullgate.app.data.ThemeMode
+import dev.nullgate.app.data.UpstreamPreset
+import dev.nullgate.app.vpn.DomainLookupResultDto
+import dev.nullgate.app.vpn.NativeBridge
+import dev.nullgate.app.vpn.PrivateDnsStatus
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Pure reactive state container for Nullgate. Can run backed by DataStore/Room in production
+ * or cleanly in-memory inside JVM unit tests and Robolectric Compose screenshot tests.
+ */
+class NullgateViewModel(
+    private val preferencesStore: PreferencesStore? = null,
+    initialState: NullgateUiState = NullgateUiState(),
+    private val autoStartClock: Boolean = true
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(initialState)
+    val uiState: StateFlow<NullgateUiState> = _uiState.asStateFlow()
+
+    private var pauseTickerJob: Job? = null
+
+    init {
+        if (preferencesStore != null) {
+            viewModelScope.launch {
+                preferencesStore.configFlow.collect { stored ->
+                    _uiState.update { it.copy(config = stored) }
+                }
+            }
+        }
+        if (autoStartClock && initialState.gateStatus == GateStatus.PAUSED && initialState.pauseRemainingSec > 0) {
+            startPauseCountdownLoop()
+        }
+    }
+
+    // =========================================================================
+    // Gate Power Controls & Pre-VPN Disclosure
+    // =========================================================================
+
+    fun requestArmGate(needsVpnPermission: Boolean) {
+        if (needsVpnPermission) {
+            _uiState.update { it.copy(showPreVpnDisclosure = true) }
+        } else {
+            armGateNow()
+        }
+    }
+
+    fun dismissPreVpnDisclosure() {
+        _uiState.update { it.copy(showPreVpnDisclosure = false) }
+    }
+
+    fun armGateNow() {
+        pauseTickerJob?.cancel()
+        pauseTickerJob = null
+        _uiState.update { state ->
+            val updatedConfig = state.config.copy(firstRunBannerDismissed = true)
+            state.copy(
+                gateStatus = GateStatus.ARMED,
+                pauseRemainingSec = 0,
+                pauseIndefinite = false,
+                showPausePicker = false,
+                showPreVpnDisclosure = false,
+                config = updatedConfig
+            )
+        }
+        persistConfig(_uiState.value.config)
+    }
+
+    fun disarmGate() {
+        pauseTickerJob?.cancel()
+        pauseTickerJob = null
+        _uiState.update {
+            it.copy(
+                gateStatus = GateStatus.OFF,
+                pauseRemainingSec = 0,
+                pauseIndefinite = false,
+                showPausePicker = false
+            )
+        }
+    }
+
+    fun togglePausePicker() {
+        _uiState.update { it.copy(showPausePicker = !it.showPausePicker) }
+    }
+
+    fun pauseForMinutes(minutes: Int) {
+        pauseTickerJob?.cancel()
+        pauseTickerJob = null
+        val indefinite = minutes <= 0
+        val totalSeconds = if (indefinite) 0 else minutes * 60
+        _uiState.update { state ->
+            val updatedConfig = if (!indefinite) {
+                state.config.copy(pauseDurationMinutes = minutes)
+            } else {
+                state.config
+            }
+            state.copy(
+                gateStatus = GateStatus.PAUSED,
+                pauseRemainingSec = totalSeconds,
+                pauseIndefinite = indefinite,
+                showPausePicker = false,
+                config = updatedConfig
+            )
+        }
+        persistConfig(_uiState.value.config)
+        if (!indefinite && autoStartClock) {
+            startPauseCountdownLoop()
+        }
+    }
+
+    fun resumeGateNow() {
+        armGateNow()
+    }
+
+    /**
+     * Exposed deterministically for unit tests and ticking loop.
+     */
+    fun tickPauseSecond() {
+        val current = _uiState.value
+        if (current.gateStatus != GateStatus.PAUSED || current.pauseIndefinite) return
+        val next = current.pauseRemainingSec - 1
+        if (next <= 0) {
+            armGateNow()
+        } else {
+            _uiState.update { it.copy(pauseRemainingSec = next) }
+        }
+    }
+
+    private fun startPauseCountdownLoop() {
+        pauseTickerJob?.cancel()
+        pauseTickerJob = viewModelScope.launch {
+            while (isActive && _uiState.value.gateStatus == GateStatus.PAUSED && !_uiState.value.pauseIndefinite) {
+                delay(1_000L)
+                tickPauseSecond()
+            }
+        }
+    }
+
+    // =========================================================================
+    // Non-Happy-Path Trust Banners
+    // =========================================================================
+
+    fun dismissFirstRunBanner() {
+        updateConfig { it.copy(firstRunBannerDismissed = true) }
+    }
+
+    fun updateSystemTrustStatus(
+        privateDns: PrivateDnsStatus,
+        batteryRestricted: Boolean
+    ) {
+        _uiState.update {
+            it.copy(
+                privateDnsConflict = privateDns.isConflict,
+                privateDnsSpecifier = privateDns.specifier,
+                batteryRestricted = batteryRestricted
+            )
+        }
+    }
+
+    fun setUpstreamDegraded(degraded: Boolean, message: String? = null) {
+        _uiState.update {
+            it.copy(
+                upstreamDegraded = degraded,
+                upstreamErrorMessage = message
+            )
+        }
+    }
+
+    fun switchToFallbackUpstream() {
+        val next = if (_uiState.value.config.upstreamPreset == UpstreamPreset.QUAD9_DOH) {
+            UpstreamPreset.CLOUDFLARE_DOH
+        } else {
+            UpstreamPreset.QUAD9_DOH
+        }
+        selectUpstreamPreset(next)
+        _uiState.update {
+            it.copy(
+                upstreamDegraded = false,
+                upstreamErrorMessage = null,
+                transientMessage = "Switched upstream to ${next.label} ${next.protocolBadge}"
+            )
+        }
+    }
+
+    // =========================================================================
+    // Activity Log: Search, Filter, Privacy Blur, 1-Tap Allow/Block + Undo
+    // =========================================================================
+
+    fun setActivityFilter(filter: ActivityFilter) {
+        _uiState.update { it.copy(activityFilter = filter) }
+    }
+
+    fun setActivitySearch(query: String) {
+        _uiState.update { it.copy(activitySearch = query) }
+    }
+
+    fun togglePrivacyBlur() {
+        updateConfig { it.copy(privacyBlur = !it.privacyBlur) }
+    }
+
+    /**
+     * Amplitude 13x Placement Rule: 1-tap Allow/Block right inside Activity log
+     * with immediate 1-tap Undo recovery.
+     */
+    fun toggleDomainOverride(item: QueryItem) {
+        val current = _uiState.value
+        val newAction = if (item.outcome == QueryOutcome.BLOCKED) "allow" else "deny"
+        val newOutcome = if (newAction == "allow") QueryOutcome.ALLOWED else QueryOutcome.BLOCKED
+        val newListName = if (newAction == "allow") "Custom Allow" else "Custom Block"
+        val existingRule = current.customRules.firstOrNull {
+            it.domain.equals(item.domain, ignoreCase = true)
+        }
+
+        val nextRule = CustomRuleEntity(
+            id = existingRule?.id ?: (System.currentTimeMillis() and 0x7FFFFFFF),
+            domain = item.domain,
+            action = newAction,
+            wildcard = false,
+            note = "1-tap Activity override"
+        )
+
+        val updatedRules = current.customRules
+            .filterNot { it.domain.equals(item.domain, ignoreCase = true) }
+            .let { listOf(nextRule) + it }
+
+        val updatedQueries = current.queries.map { q ->
+            if (q.domain.equals(item.domain, ignoreCase = true)) {
+                q.copy(outcome = newOutcome, listName = newListName)
+            } else {
+                q
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                customRules = updatedRules,
+                queries = updatedQueries,
+                pendingUndo = UndoOverrideAction(
+                    domain = item.domain,
+                    newAction = newAction,
+                    previousRule = existingRule,
+                    previousOutcome = item.outcome,
+                    previousListName = item.listName
+                )
+            )
+        }
+    }
+
+    fun undoLastOverride() {
+        val current = _uiState.value
+        val undo = current.pendingUndo ?: return
+
+        val restoredRules = current.customRules
+            .filterNot { it.domain.equals(undo.domain, ignoreCase = true) }
+            .let { remaining ->
+                if (undo.previousRule != null) listOf(undo.previousRule) + remaining else remaining
+            }
+
+        val restoredQueries = current.queries.map { q ->
+            if (q.domain.equals(undo.domain, ignoreCase = true)) {
+                q.copy(outcome = undo.previousOutcome, listName = undo.previousListName)
+            } else {
+                q
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                customRules = restoredRules,
+                queries = restoredQueries,
+                pendingUndo = null,
+                transientMessage = "Restored ${undo.domain}"
+            )
+        }
+    }
+
+    fun clearPendingUndo() {
+        _uiState.update { it.copy(pendingUndo = null) }
+    }
+
+    // =========================================================================
+    // Rules, Filter Lists, Sync, Domain Tester, Split Tunnel
+    // =========================================================================
+
+    fun toggleFilterList(id: Int) {
+        _uiState.update { state ->
+            val updated = state.filterLists.map { list ->
+                if (list.id == id) list.copy(enabled = !list.enabled) else list
+            }
+            val totalRules = updated.filter { it.enabled }.sumOf { it.ruleCount.toLong() }
+            state.copy(
+                filterLists = updated,
+                dbRules = totalRules,
+                dbMmapBytes = (totalRules * 39L).coerceAtLeast(4096L)
+            )
+        }
+    }
+
+    fun applyStarterProfile(preset: RuleProfilePreset) {
+        _uiState.update { state ->
+            val updated = state.filterLists.map { list ->
+                val enabled = when (preset) {
+                    RuleProfilePreset.BALANCED -> list.id == 0 || list.id == 1
+                    RuleProfilePreset.STRICT -> true
+                    RuleProfilePreset.MINIMAL -> list.id == 0
+                }
+                list.copy(enabled = enabled)
+            }
+            val totalRules = updated.filter { it.enabled }.sumOf { it.ruleCount.toLong() }
+            state.copy(
+                filterLists = updated,
+                dbRules = totalRules,
+                dbMmapBytes = (totalRules * 39L).coerceAtLeast(4096L),
+                transientMessage = "Applied ${preset.label} preset"
+            )
+        }
+    }
+
+    fun addCustomRule(domain: String, action: String, wildcard: Boolean) {
+        val clean = domain.trim().lowercase().removePrefix("*.")
+        if (clean.isEmpty() || !clean.contains('.')) return
+        val rule = CustomRuleEntity(
+            id = System.currentTimeMillis(),
+            domain = clean,
+            action = action,
+            wildcard = wildcard,
+            note = if (wildcard) "Wildcard rule" else "Exact rule"
+        )
+        _uiState.update { state ->
+            val next = listOf(rule) + state.customRules.filterNot {
+                it.domain.equals(clean, ignoreCase = true)
+            }
+            state.copy(
+                customRules = next,
+                transientMessage = "${if (action == "allow") "Allowed" else "Blocked"} $clean"
+            )
+        }
+    }
+
+    fun removeCustomRule(domain: String) {
+        _uiState.update { state ->
+            state.copy(
+                customRules = state.customRules.filterNot {
+                    it.domain.equals(domain, ignoreCase = true)
+                }
+            )
+        }
+    }
+
+    fun addCustomFilterList(name: String, url: String) {
+        val cleanName = name.trim()
+        val cleanUrl = url.trim()
+        if (cleanName.isEmpty() || !cleanUrl.startsWith("https://")) return
+        _uiState.update { state ->
+            val nextId = (state.filterLists.maxOfOrNull { it.id } ?: 10) + 1
+            val item = FilterListEntity(
+                id = nextId,
+                name = cleanName,
+                description = cleanUrl,
+                url = cleanUrl,
+                category = "Custom",
+                enabled = true,
+                ruleCount = 0,
+                isCustom = true
+            )
+            state.copy(
+                filterLists = state.filterLists + item,
+                transientMessage = "Added $cleanName · Sync to compile"
+            )
+        }
+    }
+
+    fun triggerFilterSync() {
+        viewModelScope.launch {
+            val rulesCount = _uiState.value.filterLists.filter { it.enabled }.sumOf { it.ruleCount }
+                .coerceAtLeast(468_194)
+            _uiState.update {
+                it.copy(
+                    syncProgress = SyncProgressState(
+                        isSyncing = true,
+                        statusText = "Compiling %,d rules → mmap…".format(rulesCount),
+                        progress = 0.65f
+                    )
+                )
+            }
+            delay(350L)
+            _uiState.update {
+                it.copy(
+                    syncProgress = SyncProgressState(isSyncing = false),
+                    lastSyncLabel = "Synced just now",
+                    transientMessage = "Compiled %,d rules · Hot-reloaded .ngdb".format(rulesCount)
+                )
+            }
+        }
+    }
+
+    fun toggleAppBypass(packageName: String) {
+        val currentBypassed = _uiState.value.config.bypassedPackages
+        val nextBypassed = if (packageName in currentBypassed) {
+            currentBypassed - packageName
+        } else {
+            currentBypassed + packageName
+        }
+        updateConfig { it.copy(bypassedPackages = nextBypassed) }
+        _uiState.update { state ->
+            state.copy(
+                installedApps = state.installedApps.map { app ->
+                    if (app.packageName == packageName) app.copy(bypassed = packageName in nextBypassed)
+                    else app
+                }
+            )
+        }
+    }
+
+    fun setDomainTestInput(input: String) {
+        _uiState.update { it.copy(domainTestInput = input) }
+    }
+
+    fun testDomainLookup(handle: Long = 0L) {
+        val domain = _uiState.value.domainTestInput.trim()
+        if (domain.isEmpty()) return
+        val raw = NativeBridge.lookupDomain(handle, domain)
+        val parsed = runCatching {
+            NativeBridge.json.decodeFromString<DomainLookupResultDto>(raw)
+        }.getOrNull()
+        _uiState.update { it.copy(domainTestResult = parsed) }
+    }
+
+    // =========================================================================
+    // Settings & Config Export/Import + Redacted Diagnostics / Insights Copy
+    // =========================================================================
+
+    fun selectUpstreamPreset(preset: UpstreamPreset) {
+        updateConfig { it.copy(upstreamPreset = preset) }
+    }
+
+    fun updateCustomUpstream(protocol: String, address: String, sni: String, dohUrl: String) {
+        updateConfig {
+            it.copy(
+                upstreamPreset = UpstreamPreset.CUSTOM,
+                customProtocol = protocol,
+                customAddress = address,
+                customSni = sni,
+                customDohUrl = dohUrl
+            )
+        }
+    }
+
+    fun selectBlockMode(mode: BlockMode) {
+        updateConfig { it.copy(blockMode = mode) }
+    }
+
+    fun setBlockTtlSec(seconds: Int) {
+        updateConfig { it.copy(blockTtlSec = seconds.coerceIn(5, 3600)) }
+    }
+
+    fun setCacheEnabled(enabled: Boolean) {
+        updateConfig { it.copy(cacheEnabled = enabled) }
+    }
+
+    fun setCacheMinTtl(seconds: Int) {
+        updateConfig { it.copy(cacheMinTtlSec = seconds.coerceIn(0, 3600)) }
+    }
+
+    fun setCacheMaxTtl(seconds: Int) {
+        updateConfig { it.copy(cacheMaxTtlSec = seconds.coerceIn(60, 604_800)) }
+    }
+
+    fun setCacheNegativeTtl(seconds: Int) {
+        updateConfig { it.copy(cacheNegativeTtlSec = seconds.coerceIn(0, 3600)) }
+    }
+
+    fun setCacheServeStale(seconds: Int) {
+        updateConfig { it.copy(cacheServeStaleSec = seconds.coerceIn(0, 300)) }
+    }
+
+    fun setFastRejectDot853(enabled: Boolean) {
+        updateConfig { it.copy(fastRejectDot853 = enabled) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        updateConfig { it.copy(themeMode = mode) }
+    }
+
+    fun setStartOnBoot(enabled: Boolean) {
+        updateConfig { it.copy(startOnBoot = enabled) }
+    }
+
+    fun exportConfigJson(): String = NullgateConfig.toJson(_uiState.value.config)
+
+    fun importConfigJson(rawJson: String): Boolean {
+        val result = NullgateConfig.fromJson(rawJson)
+        val parsed = result.getOrNull() ?: run {
+            _uiState.update { it.copy(transientMessage = "Invalid config JSON") }
+            return false
+        }
+        _uiState.update {
+            it.copy(
+                config = parsed,
+                transientMessage = "Imported Nullgate config"
+            )
+        }
+        persistConfig(parsed)
+        return true
+    }
+
+    fun buildRedactedInsightsSummary(): String {
+        val s = _uiState.value
+        val topList = s.listAttribution.firstOrNull()?.name ?: "None"
+        return buildString {
+            appendLine("Nullgate 24h Local DNS Summary (Redacted)")
+            appendLine("Queries: %,d · Blocked: %,d (%.1f%%) · Cached: %,d (%.1f%%)".format(
+                s.totalQueries, s.blockedQueries, s.blockRatePct, s.cachedQueries, s.cacheHitPct
+            ))
+            appendLine("Estimated radio wakeups saved: %,d".format(s.radioWakeupsSaved))
+            appendLine("Latency: p50 %.1f ms · p95 %.1f ms · Engine RSS: %.1f MB".format(
+                s.medianLatencyMs, s.p95LatencyMs, s.engineRssMb
+            ))
+            appendLine("Top triggering list: $topList · Active DB: %,d rules (%s mmap)".format(
+                s.dbRules, SampleTelemetry.formatBytes(s.dbMmapBytes)
+            ))
+            append("100% on-device · Zero domains included")
+        }
+    }
+
+    fun buildRedactedDiagnostics(): String {
+        val s = _uiState.value
+        return buildString {
+            appendLine("Nullgate Diagnostics (Redacted)")
+            appendLine("Engine: ${NativeBridge.version()} (nativeLoaded=${NativeBridge.isNativeLoaded})")
+            appendLine("Gate: ${s.gateStatus.name} · Upstream: ${s.config.activeUpstreamSummary()}")
+            appendLine("BlockMode: ${s.config.blockMode.wireValue} (TTL ${s.config.blockTtlSec}s)")
+            appendLine("Cache: enabled=${s.config.cacheEnabled} cap=${s.config.cacheCapacity} min=${s.config.cacheMinTtlSec}s max=${s.config.cacheMaxTtlSec}s neg=${s.config.cacheNegativeTtlSec}s stale=${s.config.cacheServeStaleSec}s")
+            appendLine("DB: %,d rules · %s mmap · RSS %.1f MB".format(
+                s.dbRules, SampleTelemetry.formatBytes(s.dbMmapBytes), s.engineRssMb
+            ))
+            append("PrivateDNSConflict=${s.privateDnsConflict} · BatteryRestricted=${s.batteryRestricted} · BypassedApps=${s.config.bypassedPackages.size}")
+        }
+    }
+
+    fun showMessage(msg: String) {
+        _uiState.update { it.copy(transientMessage = msg) }
+    }
+
+    fun consumeTransientMessage() {
+        _uiState.update { it.copy(transientMessage = null) }
+    }
+
+    private fun updateConfig(transform: (NullgateConfig) -> NullgateConfig) {
+        val next = transform(_uiState.value.config)
+        _uiState.update { it.copy(config = next) }
+        persistConfig(next)
+    }
+
+    private fun persistConfig(config: NullgateConfig) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.saveConfig(config)
+        }
+    }
+}

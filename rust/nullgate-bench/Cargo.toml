@@ -1,0 +1,9 @@
+[package]
+name = "nullgate-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc = "0.2"
+nullgate-core = { path = "../nullgate-core" }

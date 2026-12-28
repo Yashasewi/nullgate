@@ -1,0 +1,217 @@
+package dev.nullgate.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.ThemeMode
+import dev.nullgate.app.state.GateStatus
+import dev.nullgate.app.state.NullgateUiState
+import dev.nullgate.app.state.NullgateViewModel
+import dev.nullgate.app.ui.NullgateDestination
+import dev.nullgate.app.ui.NullgateRootScreen
+import dev.nullgate.app.ui.theme.NullgateTheme
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Headless Compose UI + high-resolution PNG screenshot test suite using Robolectric Native Graphics.
+ * Renders all 7 Nullgate screens at realistic modern phone dimensions (412x915dp @ 420dpi ≈ 1080x2400px).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(
+    sdk = [34],
+    qualifiers = "w412dp-h915dp-420dpi",
+    application = android.app.Application::class
+)
+class ScreenshotCaptureTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun screenshotDir(): File {
+        // Resolve <repo>/nullgate/docs/screenshots cleanly regardless of Gradle working directory
+        val candidates = listOf(
+            File("../docs/screenshots"),
+            File("../../docs/screenshots"),
+            File("/home/yash/Bloody/nullgate/docs/screenshots")
+        )
+        val dir = candidates.firstOrNull { it.parentFile?.exists() == true }
+            ?: File("/home/yash/Bloody/nullgate/docs/screenshots")
+        dir.mkdirs()
+        return dir
+    }
+
+    private fun renderAndCapture(
+        filename: String,
+        initialState: NullgateUiState,
+        destination: NullgateDestination,
+        assertionText: String
+    ) {
+        val vm = NullgateViewModel(
+            initialState = initialState,
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = destination
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(assertionText, substring = true).assertIsDisplayed()
+
+        val decorView: View = composeRule.activity.window.decorView
+        val width = decorView.width.coerceAtLeast(1080)
+        val height = decorView.height.coerceAtLeast(2400)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnUiThread {
+            val canvas = Canvas(bitmap)
+            decorView.draw(canvas)
+        }
+
+        val outFile = File(screenshotDir(), filename)
+        FileOutputStream(outFile).use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        bitmap.recycle()
+
+        assertTrue("Screenshot missing: ${outFile.absolutePath}", outFile.exists())
+        assertTrue("Screenshot unexpectedly tiny: ${outFile.length()} bytes", outFile.length() > 15_000L)
+    }
+
+    @Test
+    fun capture01_gateDark() {
+        renderAndCapture(
+            filename = "01-gate-dark.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.GATE,
+            assertionText = "GATE ARMED"
+        )
+    }
+
+    @Test
+    fun capture02_gateLight() {
+        renderAndCapture(
+            filename = "02-gate-light.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.LIGHT,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.GATE,
+            assertionText = "24-HOUR DNS ACTIVITY"
+        )
+    }
+
+    @Test
+    fun capture03_gatePausedTrustRecovery() {
+        renderAndCapture(
+            filename = "03-gate-paused-trust.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.PAUSED,
+                pauseRemainingSec = 14 * 60 + 48,
+                privateDnsConflict = true,
+                privateDnsSpecifier = "dns.google",
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.GATE,
+            assertionText = "Gate paused · Resumes in 14:48"
+        )
+    }
+
+    @Test
+    fun capture04_activityDark() {
+        renderAndCapture(
+            filename = "04-activity-dark.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.ACTIVITY,
+            assertionText = "ads.doubleclick.net"
+        )
+    }
+
+    @Test
+    fun capture05_rulesDark() {
+        renderAndCapture(
+            filename = "05-rules-dark.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.RULES,
+            assertionText = "OISD Big"
+        )
+    }
+
+    @Test
+    fun capture06_insightsDark() {
+        renderAndCapture(
+            filename = "06-insights-dark.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.INSIGHTS,
+            assertionText = "LATENCY DISTRIBUTION"
+        )
+    }
+
+    @Test
+    fun capture07_settingsDark() {
+        renderAndCapture(
+            filename = "07-settings-dark.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.SETTINGS,
+            assertionText = "UPSTREAM ENCRYPTED DNS"
+        )
+    }
+}
