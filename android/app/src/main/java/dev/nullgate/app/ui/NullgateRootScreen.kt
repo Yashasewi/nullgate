@@ -1,7 +1,6 @@
 package dev.nullgate.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -123,7 +122,7 @@ fun NullgateRootScreen(
                         shape = NullgateRadii.BannerShape,
                         containerColor = colors.surfaceElevated,
                         contentColor = colors.textPrimary,
-                        actionColor = colors.gateActive
+                        actionColor = colors.vaultVioletInk
                     )
                 }
             },
@@ -230,8 +229,9 @@ fun NullgateRootScreen(
 }
 
 /**
- * Official Duolingo-style Bottom Navigation Bar:
- * `2.dp` top border + active tab framed in Macaw Blue `#1CB0F6` rounded squircle box (`14.dp`).
+ * Android 16 Material 3 Expressive × Proton VPN v6 Bottom Navigation Bar:
+ * Clean `#1C1B24` / `#FFFFFF` bar, `1.dp` top hairline, soft Vault Violet `#6D4AFF @ 18%`
+ * active pill behind the icon, crisp `#9A82FF` / `#6D4AFF` active tint.
  */
 @Composable
 private fun NullgateBottomBar(
@@ -239,21 +239,20 @@ private fun NullgateBottomBar(
     onSelect: (NullgateDestination) -> Unit
 ) {
     val colors = NullgateTheme.colors
-    val squircleShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.surfaceBase)
+            .background(colors.surface)
             .navigationBarsPadding()
     ) {
-        HorizontalDivider(color = colors.hairline, thickness = 2.dp)
+        HorizontalDivider(color = colors.hairline, thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(68.dp)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .height(66.dp)
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             NullgateDestination.entries.forEach { dest ->
@@ -262,34 +261,35 @@ private fun NullgateBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(squircleShape)
-                        .then(
-                            if (isSelected) {
-                                Modifier
-                                    .background(colors.gateCached.copy(alpha = 0.14f))
-                                    .border(2.dp, colors.gateCached, squircleShape)
-                            } else {
-                                Modifier
-                            }
-                        )
                         .semantics { this.selected = isSelected }
                         .clickable(role = Role.Tab) { onSelect(dest) }
                         .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    when (dest) {
-                        NullgateDestination.GATE -> GateNavIcon(active = isSelected)
-                        NullgateDestination.ACTIVITY -> ActivityNavIcon(active = isSelected)
-                        NullgateDestination.RULES -> RulesNavIcon(active = isSelected)
-                        NullgateDestination.INSIGHTS -> InsightsNavIcon(active = isSelected)
-                        NullgateDestination.SETTINGS -> SettingsNavIcon(active = isSelected)
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) colors.vaultVioletSoft
+                                else Color.Transparent
+                            )
+                            .padding(horizontal = 18.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (dest) {
+                            NullgateDestination.GATE -> GateNavIcon(active = isSelected)
+                            NullgateDestination.ACTIVITY -> ActivityNavIcon(active = isSelected)
+                            NullgateDestination.RULES -> RulesNavIcon(active = isSelected)
+                            NullgateDestination.INSIGHTS -> InsightsNavIcon(active = isSelected)
+                            NullgateDestination.SETTINGS -> SettingsNavIcon(active = isSelected)
+                        }
                     }
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = dest.label,
                         style = NullgateTextStyles.Pill,
-                        color = if (isSelected) colors.gateCached else colors.textMuted,
+                        color = if (isSelected) colors.vaultVioletInk else colors.textMuted,
                         maxLines = 1
                     )
                 }

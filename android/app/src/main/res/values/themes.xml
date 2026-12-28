@@ -3,6 +3,6 @@
     <style name="Theme.Nullgate" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowBackground">#131F24</item>
+        <item name="android:windowBackground">#16151E</item>
     </style>
 </resources>

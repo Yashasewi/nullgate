@@ -35,8 +35,8 @@ enum class TrustTone {
 }
 
 /**
- * Tactile Duolingo-grade non-happy-path Trust Recovery Card (`2.dp` vibrant border + `4.dp` lip
- * + chunky 3D recovery push button).
+ * Calm Swiss privacy-vault non-happy-path Trust Recovery Card (`1.dp` hairline border,
+ * soft tinted surface, flat pill recovery action, ZERO 3D shadow lip).
  */
 @Composable
 fun TrustBannerCard(
@@ -50,50 +50,54 @@ fun TrustBannerCard(
 ) {
     val colors = NullgateTheme.colors
     val containerColor: Color
-    val accentColor: Color
-    val lipColor: Color
-    val buttonTextColor: Color
+    val borderColor: Color
+    val accentInk: Color
+    val ctaContainer: Color
+    val ctaTextColor: Color
 
     when (tone) {
         TrustTone.NEUTRAL -> {
-            containerColor = colors.surfaceBase
-            accentColor = colors.textPrimary
-            lipColor = colors.cardLip
-            buttonTextColor = colors.textPrimary
+            containerColor = colors.surfaceCard
+            borderColor = colors.hairline
+            accentInk = colors.textPrimary
+            ctaContainer = colors.surfaceElevated
+            ctaTextColor = colors.textPrimary
         }
         TrustTone.ACTIVE -> {
-            containerColor = colors.gateActiveContainer
-            accentColor = colors.gateActive
-            lipColor = colors.gateActiveLip
-            buttonTextColor = Color.White
+            containerColor = colors.surfaceCard
+            borderColor = colors.emeraldInk.copy(alpha = 0.42f)
+            accentInk = colors.emeraldInk
+            ctaContainer = colors.vaultViolet
+            ctaTextColor = colors.onVaultViolet
         }
         TrustTone.CAUTION -> {
-            containerColor = colors.gateBlockedContainer
-            accentColor = colors.gateBlocked
-            lipColor = colors.gateBlockedLip
-            buttonTextColor = Color.White
+            containerColor = colors.amberSoft
+            borderColor = colors.amber.copy(alpha = 0.45f)
+            accentInk = colors.amberInk
+            ctaContainer = colors.vaultViolet
+            ctaTextColor = colors.onVaultViolet
         }
         TrustTone.WARNING_GOLD -> {
-            containerColor = colors.beeGoldContainer
-            accentColor = colors.beeGold
-            lipColor = colors.beeGoldLip
-            buttonTextColor = Color(0xFF1F1906)
+            containerColor = colors.amberSoft
+            borderColor = colors.amber.copy(alpha = 0.45f)
+            accentInk = colors.amberInk
+            ctaContainer = colors.amber
+            ctaTextColor = colors.onAmber
         }
         TrustTone.DANGER -> {
-            containerColor = colors.gateDangerContainer
-            accentColor = colors.gateDanger
-            lipColor = colors.gateDangerLip
-            buttonTextColor = Color.White
+            containerColor = colors.crimsonSoft
+            borderColor = colors.crimson.copy(alpha = 0.45f)
+            accentInk = colors.crimsonInk
+            ctaContainer = colors.crimson
+            ctaTextColor = Color.White
         }
     }
 
-    DuoCard(
+    VaultCard(
         modifier = modifier.fillMaxWidth(),
         containerColor = containerColor,
-        borderColor = accentColor.copy(alpha = 0.72f),
-        lipColor = lipColor.copy(alpha = 0.65f),
-        cornerRadius = 18.dp,
-        lipHeight = 4.dp,
+        borderColor = borderColor,
+        cornerRadius = 16.dp,
         contentPadding = PaddingValues(14.dp)
     ) {
         Row(
@@ -108,16 +112,16 @@ fun TrustBannerCard(
             ) {
                 if (tone == TrustTone.CAUTION || tone == TrustTone.WARNING_GOLD || tone == TrustTone.DANGER) {
                     WarningGlyphIcon(
-                        tint = accentColor,
+                        tint = accentInk,
                         modifier = Modifier.padding(top = 1.dp)
                     )
                 } else {
                     Box(
                         modifier = Modifier
-                            .padding(top = 5.dp)
-                            .size(9.dp)
+                            .padding(top = 6.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
-                            .background(accentColor)
+                            .background(accentInk)
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -136,7 +140,7 @@ fun TrustBannerCard(
 
             if (onDismiss != null) {
                 Text(
-                    text = "DISMISS",
+                    text = "Dismiss",
                     style = NullgateTextStyles.Pill,
                     color = colors.textMuted,
                     modifier = Modifier
@@ -149,16 +153,14 @@ fun TrustBannerCard(
 
         if (actionLabel != null && onAction != null) {
             Spacer(modifier = Modifier.height(12.dp))
-            DuoPushButton(
+            VaultButton(
                 text = actionLabel,
                 onClick = onAction,
-                faceColor = accentColor,
-                lipColor = lipColor,
-                textColor = buttonTextColor,
-                height = 40.dp,
-                cornerRadius = 13.dp,
-                lipHeight = 3.dp,
-                textStyle = NullgateTextStyles.DuoButtonSmall,
+                containerColor = ctaContainer,
+                contentColor = ctaTextColor,
+                cornerRadius = 999.dp,
+                height = 38.dp,
+                textStyle = NullgateTextStyles.ButtonSmall,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -172,13 +174,11 @@ fun SyncProgressBanner(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    DuoCard(
+    VaultCard(
         modifier = modifier.fillMaxWidth(),
-        containerColor = colors.gateCachedContainer,
-        borderColor = colors.gateCached.copy(alpha = 0.7f),
-        lipColor = colors.gateCachedLip.copy(alpha = 0.6f),
-        cornerRadius = 18.dp,
-        lipHeight = 4.dp,
+        containerColor = colors.vaultVioletSoft,
+        borderColor = colors.vaultViolet.copy(alpha = 0.45f),
+        cornerRadius = 16.dp,
         contentPadding = PaddingValues(14.dp)
     ) {
         Row(
@@ -194,20 +194,21 @@ fun SyncProgressBanner(
             Text(
                 text = "${(progress * 100).toInt()}%",
                 style = NullgateTextStyles.Pill,
-                color = colors.gateCached
+                color = colors.vaultVioletInk
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        DuoGlossyProgressBar(
+        VaultLinearMeter(
             progress = progress,
-            fillColor = colors.gateCached,
-            height = 14.dp
+            fillColor = colors.vaultViolet,
+            endColor = colors.emeraldInk,
+            height = 6.dp
         )
     }
 }
 
 /**
- * Calm Pre-VPN Permission Disclosure Card before invoking Android's system VpnService.prepare().
+ * Calm Swiss Pre-VPN Permission Disclosure Card before invoking Android's VpnService.prepare().
  */
 @Composable
 fun PreVpnDisclosureCard(
@@ -216,22 +217,21 @@ fun PreVpnDisclosureCard(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    DuoCard(
+    VaultCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 24.dp,
-        lipHeight = 5.dp,
+        cornerRadius = 22.dp,
         contentPadding = PaddingValues(20.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            NullieSentinelMascot(mood = NullieMood.ARMED, size = 60.dp)
+            ShieldEmblem(shieldState = ShieldState.PROTECTED, size = 48.dp)
             Column {
                 Text(
                     text = "BEFORE ANDROID ASKS FOR VPN ACCESS",
                     style = NullgateTextStyles.Eyebrow,
-                    color = colors.gateActive
+                    color = colors.emeraldInk
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -256,13 +256,13 @@ fun PreVpnDisclosureCard(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(colors.surfaceSubtle)
-                .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
+                .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             DisclosureBullet("DNS-only tunnel", "Only DNS queries touch Nullgate. App traffic stays in the kernel.")
             DisclosureBullet("Zero telemetry", "Filter database is compiled & mmap'd locally on your phone.")
-            DisclosureBullet("Always reversible", "1-tap Pause or Off anytime from Home or Quick Settings.")
+            DisclosureBullet("Always reversible", "1-tap Pause or Disconnect anytime from Gate or Quick Settings.")
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -271,24 +271,23 @@ fun PreVpnDisclosureCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            DuoPushButton(
-                text = "Not now",
+            VaultButton(
+                text = "Not Now",
                 onClick = onDismiss,
-                faceColor = colors.neutralFace,
-                lipColor = colors.neutralLip,
+                containerColor = colors.surfaceElevated,
                 borderColor = colors.hairline,
-                textColor = colors.textSecondary,
-                showGloss = false,
-                height = 46.dp,
+                contentColor = colors.textSecondary,
+                cornerRadius = 999.dp,
+                height = 44.dp,
                 modifier = Modifier.weight(1f)
             )
-            DuoPushButton(
-                text = "Continue & Arm",
+            VaultButton(
+                text = "Protect Device",
                 onClick = onConfirm,
-                faceColor = colors.gateActive,
-                lipColor = colors.gateActiveLip,
-                textColor = Color.White,
-                height = 46.dp,
+                containerColor = colors.vaultViolet,
+                contentColor = colors.onVaultViolet,
+                cornerRadius = 999.dp,
+                height = 44.dp,
                 modifier = Modifier.weight(1.45f)
             )
         }
@@ -304,10 +303,10 @@ private fun DisclosureBullet(title: String, detail: String) {
     ) {
         Box(
             modifier = Modifier
-                .padding(top = 5.dp)
-                .size(7.dp)
+                .padding(top = 6.dp)
+                .size(6.dp)
                 .clip(CircleShape)
-                .background(colors.gateActive)
+                .background(colors.emeraldInk)
         )
         Column {
             Text(

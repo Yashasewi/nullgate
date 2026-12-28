@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
@@ -25,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.data.BlockMode
@@ -32,11 +35,11 @@ import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.ui.components.CopyGlyphIcon
-import dev.nullgate.app.ui.components.DuoCard
-import dev.nullgate.app.ui.components.DuoGlossyProgressBar
-import dev.nullgate.app.ui.components.DuoPushButton
 import dev.nullgate.app.ui.components.NullgateSectionCard
 import dev.nullgate.app.ui.components.SectionEyebrow
+import dev.nullgate.app.ui.components.VaultButton
+import dev.nullgate.app.ui.components.VaultCard
+import dev.nullgate.app.ui.components.VaultLinearMeter
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 import kotlin.math.abs
@@ -69,7 +72,7 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.bgCanvas),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header
@@ -94,9 +97,9 @@ fun SettingsScreen(
 
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surfaceBase)
-                        .border(2.dp, colors.hairline, RoundedCornerShape(12.dp))
+                        .clip(CircleShape)
+                        .background(colors.surfaceCard)
+                        .border(1.dp, colors.hairline, CircleShape)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
@@ -108,7 +111,7 @@ fun SettingsScreen(
             }
         }
 
-        // Chunky 2-Column Tactile 3D Selectable DNS Preset Cards
+        // 2-Column Flat Hairline Encrypted DNS Cards (#6D4AFF border + emerald active dot)
         item {
             NullgateSectionCard {
                 SectionEyebrow(
@@ -125,11 +128,11 @@ fun SettingsScreen(
                     UpstreamPreset.CLOUDFLARE_DOT,
                     UpstreamPreset.QUAD9_DOT
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     curated.chunked(2).forEach { pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             pair.forEach { preset ->
                                 UpstreamPresetTile(
@@ -151,7 +154,7 @@ fun SettingsScreen(
             }
         }
 
-        // Tactile 3D Block Response Mode + Glossy Green Block TTL Bar
+        // Sleek Segmented Block Response Mode + Refined Block Response TTL Stepper
         item {
             NullgateSectionCard {
                 SectionEyebrow(
@@ -160,29 +163,31 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
+                // M3 Expressive Segmented Control
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(colors.surfaceSubtle)
+                        .border(1.dp, colors.hairline, RoundedCornerShape(13.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     BlockMode.entries.forEach { mode ->
                         val selected = config.blockMode == mode
-                        DuoPushButton(
+                        VaultButton(
                             text = when (mode) {
                                 BlockMode.NULL_IP -> "0.0.0.0"
-                                BlockMode.NXDOMAIN -> "NXDOMAIN"
-                                BlockMode.NODATA_SOA -> "NODATA"
+                                BlockMode.NXDOMAIN -> "NXDomain"
+                                BlockMode.NODATA_SOA -> "NoData"
                             },
                             onClick = { onSelectBlockMode(mode) },
-                            faceColor = if (selected) colors.gateBlocked else colors.neutralFace,
-                            lipColor = if (selected) colors.gateBlockedLip else colors.neutralLip,
-                            borderColor = if (selected) null else colors.hairline,
-                            textColor = if (selected) Color.White else colors.textSecondary,
-                            showGloss = selected,
-                            height = 40.dp,
-                            cornerRadius = 12.dp,
-                            lipHeight = 3.dp,
+                            containerColor = if (selected) colors.vaultViolet else Color.Transparent,
+                            contentColor = if (selected) colors.onVaultViolet else colors.textSecondary,
+                            cornerRadius = 10.dp,
+                            height = 36.dp,
                             horizontalPadding = 6.dp,
-                            textStyle = NullgateTextStyles.DuoButtonSmall,
+                            textStyle = NullgateTextStyles.ButtonSmall,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -216,7 +221,7 @@ fun SettingsScreen(
                             "${config.blockTtlSec}s"
                         },
                         style = NullgateTextStyles.CaptionTnum,
-                        color = colors.gateActive
+                        color = colors.vaultVioletInk
                     )
                 }
 
@@ -226,20 +231,21 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    DuoStepperPushButton(
+                    VaultStepperButton(
                         symbol = "−",
                         onClick = {
                             val prev = (nearestIdx - 1).coerceAtLeast(0)
                             onBlockTtlChanged(ttlSteps[prev])
                         }
                     )
-                    DuoGlossyProgressBar(
+                    VaultLinearMeter(
                         progress = ttlFraction,
-                        fillColor = colors.gateActive,
-                        height = 16.dp,
+                        fillColor = colors.vaultViolet,
+                        endColor = colors.emeraldInk,
+                        height = 6.dp,
                         modifier = Modifier.weight(1f)
                     )
-                    DuoStepperPushButton(
+                    VaultStepperButton(
                         symbol = "+",
                         onClick = {
                             val next = (nearestIdx + 1).coerceAtMost(ttlSteps.lastIndex)
@@ -250,7 +256,7 @@ fun SettingsScreen(
 
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 12.dp),
-                    thickness = 1.5.dp,
+                    thickness = 1.dp,
                     color = colors.hairline
                 )
 
@@ -263,7 +269,7 @@ fun SettingsScreen(
             }
         }
 
-        // Local DNS Cache DuoCard with Chunky 3D − / + Stepper Buttons
+        // Local DNS Cache Card
         item {
             NullgateSectionCard {
                 Row(
@@ -277,9 +283,9 @@ fun SettingsScreen(
                         color = colors.textMuted
                     )
                     Text(
-                        text = "FLUSH CACHE",
+                        text = "Flush Cache",
                         style = NullgateTextStyles.Pill,
-                        color = colors.gateCached,
+                        color = colors.vaultVioletInk,
                         modifier = Modifier.clickable(onClick = onFlushCache)
                     )
                 }
@@ -300,7 +306,7 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.surfaceSubtle)
-                            .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
+                            .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -333,31 +339,32 @@ fun SettingsScreen(
             }
         }
 
-        // Theme & Startup
+        // Appearance & Startup
         item {
             NullgateSectionCard {
                 SectionEyebrow(text = "Appearance & Startup")
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(colors.surfaceSubtle)
+                        .border(1.dp, colors.hairline, RoundedCornerShape(13.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     ThemeMode.entries.forEach { mode ->
                         val selected = config.themeMode == mode
-                        DuoPushButton(
+                        VaultButton(
                             text = mode.label,
                             onClick = { onSelectThemeMode(mode) },
-                            faceColor = if (selected) colors.gateCached else colors.neutralFace,
-                            lipColor = if (selected) colors.gateCachedLip else colors.neutralLip,
-                            borderColor = if (selected) null else colors.hairline,
-                            textColor = if (selected) Color.White else colors.textSecondary,
-                            showGloss = selected,
-                            height = 40.dp,
-                            cornerRadius = 12.dp,
-                            lipHeight = 3.dp,
+                            containerColor = if (selected) colors.vaultViolet else Color.Transparent,
+                            contentColor = if (selected) colors.onVaultViolet else colors.textSecondary,
+                            cornerRadius = 10.dp,
+                            height = 36.dp,
                             horizontalPadding = 8.dp,
-                            textStyle = NullgateTextStyles.DuoButtonSmall,
+                            textStyle = NullgateTextStyles.ButtonSmall,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -383,50 +390,42 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DuoPushButton(
+                    VaultButton(
                         text = "Export JSON",
                         onClick = onExportConfig,
-                        faceColor = colors.neutralFace,
-                        lipColor = colors.neutralLip,
+                        containerColor = colors.surfaceSubtle,
                         borderColor = colors.hairline,
-                        textColor = colors.textPrimary,
-                        showGloss = false,
-                        height = 42.dp,
-                        cornerRadius = 13.dp,
-                        lipHeight = 3.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall,
+                        contentColor = colors.textPrimary,
+                        cornerRadius = 12.dp,
+                        height = 40.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall,
                         modifier = Modifier.weight(1f)
                     )
-                    DuoPushButton(
+                    VaultButton(
                         text = "Import JSON",
                         onClick = onImportConfigSample,
-                        faceColor = colors.neutralFace,
-                        lipColor = colors.neutralLip,
+                        containerColor = colors.surfaceSubtle,
                         borderColor = colors.hairline,
-                        textColor = colors.textPrimary,
-                        showGloss = false,
-                        height = 42.dp,
-                        cornerRadius = 13.dp,
-                        lipHeight = 3.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall,
+                        contentColor = colors.textPrimary,
+                        cornerRadius = 12.dp,
+                        height = 40.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
                 Spacer(modifier = Modifier.height(9.dp))
 
-                DuoPushButton(
+                VaultButton(
                     text = "Copy Redacted Diagnostics",
                     onClick = onCopyDiagnostics,
-                    faceColor = colors.gateCached,
-                    lipColor = colors.gateCachedLip,
-                    textColor = Color.White,
-                    height = 44.dp,
-                    cornerRadius = 14.dp,
-                    lipHeight = 4.dp,
+                    containerColor = colors.vaultViolet,
+                    contentColor = colors.onVaultViolet,
+                    cornerRadius = 999.dp,
+                    height = 42.dp,
                     modifier = Modifier.fillMaxWidth(),
                     leadingContent = {
-                        CopyGlyphIcon(tint = Color.White)
+                        CopyGlyphIcon(tint = colors.onVaultViolet)
                     }
                 )
             }
@@ -444,14 +443,13 @@ private fun UpstreamPresetTile(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    DuoCard(
+    VaultCard(
         modifier = modifier,
-        containerColor = if (selected) colors.gateActiveContainer else colors.surfaceSubtle,
-        borderColor = if (selected) colors.gateActive else colors.hairline,
-        lipColor = if (selected) colors.gateActiveLip else colors.cardLip,
+        containerColor = if (selected) colors.vaultVioletSoft else colors.surfaceSubtle,
+        borderColor = if (selected) colors.vaultViolet else colors.hairline,
+        borderWidth = if (selected) 1.5.dp else 1.dp,
         cornerRadius = 14.dp,
-        lipHeight = 4.dp,
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
+        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
         onClick = onClick
     ) {
         Row(
@@ -459,22 +457,37 @@ private fun UpstreamPresetTile(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = preset.label.removeSuffix(" DoT"),
-                style = NullgateTextStyles.BodyStrong,
-                color = if (selected) colors.textPrimary else colors.textSecondary,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(colors.emeraldInk)
+                    )
+                }
+                Text(
+                    text = preset.label.removeSuffix(" DoT"),
+                    style = NullgateTextStyles.BodyStrong,
+                    color = if (selected) colors.textPrimary else colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) colors.gateActive else colors.surfaceBase)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (selected) colors.vaultViolet else colors.surfaceCard)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = preset.protocolBadge,
                     style = NullgateTextStyles.Pill,
-                    color = if (selected) Color.White else colors.textMuted
+                    color = if (selected) colors.onVaultViolet else colors.textMuted
                 )
             }
         }
@@ -519,7 +532,7 @@ private fun SettingsToggleRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = colors.gateActive,
+                checkedTrackColor = colors.vaultViolet,
                 uncheckedThumbColor = colors.textMuted,
                 uncheckedTrackColor = colors.surfaceSubtle,
                 uncheckedBorderColor = colors.hairline
@@ -550,35 +563,32 @@ private fun CacheStepperRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            DuoStepperPushButton("−", onDecrement)
+            VaultStepperButton("−", onDecrement)
             Text(
                 text = valueText,
                 style = NullgateTextStyles.CaptionTnum,
                 color = colors.textPrimary,
                 modifier = Modifier.width(42.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                textAlign = TextAlign.Center
             )
-            DuoStepperPushButton("+", onIncrement)
+            VaultStepperButton("+", onIncrement)
         }
     }
 }
 
 @Composable
-private fun DuoStepperPushButton(symbol: String, onClick: () -> Unit) {
+private fun VaultStepperButton(symbol: String, onClick: () -> Unit) {
     val colors = NullgateTheme.colors
-    DuoPushButton(
+    VaultButton(
         text = symbol,
         onClick = onClick,
-        faceColor = colors.surfaceBase,
-        lipColor = colors.cardLip,
+        containerColor = colors.surfaceCard,
         borderColor = colors.hairline,
-        textColor = colors.textPrimary,
-        showGloss = false,
-        height = 34.dp,
+        contentColor = colors.textPrimary,
         cornerRadius = 10.dp,
-        lipHeight = 3.dp,
+        height = 32.dp,
         horizontalPadding = 0.dp,
         textStyle = NullgateTextStyles.SectionTitle,
-        modifier = Modifier.width(38.dp)
+        modifier = Modifier.width(34.dp)
     )
 }

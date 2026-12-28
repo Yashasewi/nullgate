@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
@@ -22,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.ActivityFilter
@@ -30,10 +30,10 @@ import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.QueryItem
 import dev.nullgate.app.state.QueryOutcome
 import dev.nullgate.app.ui.components.DomainActionRow
-import dev.nullgate.app.ui.components.DuoCard
-import dev.nullgate.app.ui.components.DuoPushButton
 import dev.nullgate.app.ui.components.PrivacyEyeIcon
 import dev.nullgate.app.ui.components.SearchGlyphIcon
+import dev.nullgate.app.ui.components.VaultButton
+import dev.nullgate.app.ui.components.VaultCard
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
@@ -54,11 +54,11 @@ fun ActivityScreen(
             .fillMaxSize()
             .background(colors.bgCanvas)
     ) {
-        // Header + 3D Privacy Blur Toggle
+        // Header + Hairline Privacy Blur Pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -69,42 +69,39 @@ fun ActivityScreen(
                     color = colors.textPrimary
                 )
                 Text(
-                    text = "1-tap Allow or Block any domain instantly",
+                    text = "1-tap Allow or Block any domain",
                     style = NullgateTextStyles.Caption,
                     color = colors.textMuted
                 )
             }
 
-            DuoPushButton(
+            VaultButton(
                 text = if (state.config.privacyBlur) "Blurred" else "Blur",
                 onClick = onTogglePrivacyBlur,
-                faceColor = if (state.config.privacyBlur) colors.gateCached else colors.neutralFace,
-                lipColor = if (state.config.privacyBlur) colors.gateCachedLip else colors.neutralLip,
-                borderColor = if (state.config.privacyBlur) null else colors.hairline,
-                textColor = if (state.config.privacyBlur) Color.White else colors.textPrimary,
-                showGloss = state.config.privacyBlur,
-                height = 38.dp,
-                cornerRadius = 12.dp,
-                lipHeight = 3.dp,
-                horizontalPadding = 11.dp,
-                textStyle = NullgateTextStyles.DuoButtonSmall,
+                containerColor = if (state.config.privacyBlur) colors.vaultVioletSoft else colors.surfaceCard,
+                borderColor = if (state.config.privacyBlur) colors.vaultViolet else colors.hairline,
+                contentColor = if (state.config.privacyBlur) colors.vaultVioletInk else colors.textSecondary,
+                cornerRadius = 999.dp,
+                height = 36.dp,
+                horizontalPadding = 12.dp,
+                textStyle = NullgateTextStyles.ButtonSmall,
                 leadingContent = {
                     PrivacyEyeIcon(
                         blurred = state.config.privacyBlur,
-                        tint = if (state.config.privacyBlur) Color.White else colors.textSecondary
+                        tint = if (state.config.privacyBlur) colors.vaultVioletInk else colors.textSecondary
                     )
                 }
             )
         }
 
-        // Tactile 2dp bordered search field
+        // Flat 1dp Hairline Search Field
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(colors.surfaceBase)
-                .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
+                .background(colors.surfaceCard)
+                .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -123,15 +120,15 @@ fun ActivityScreen(
                     onValueChange = onSearchChanged,
                     singleLine = true,
                     textStyle = NullgateTextStyles.Body.copy(color = colors.textPrimary),
-                    cursorBrush = SolidColor(colors.gateActive),
+                    cursorBrush = SolidColor(colors.vaultViolet),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
             if (state.activitySearch.isNotEmpty()) {
                 Text(
-                    text = "CLEAR",
+                    text = "Clear",
                     style = NullgateTextStyles.Pill,
-                    color = colors.gateCached,
+                    color = colors.vaultVioletInk,
                     modifier = Modifier.clickable { onSearchChanged("") }
                 )
             }
@@ -139,7 +136,7 @@ fun ActivityScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Chunky Filter Pills (All / Blocked / Cached / Allowed)
+        // Material 3 Expressive Filter Chips (All / Blocked / Cached / Allowed)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -154,36 +151,42 @@ fun ActivityScreen(
                     ActivityFilter.ALLOWED -> state.queries.count { it.outcome == QueryOutcome.ALLOWED }
                 }
                 val selected = state.activityFilter == filter
-                val activeAccent = when (filter) {
-                    ActivityFilter.ALL -> colors.gateCached
-                    ActivityFilter.BLOCKED -> colors.gateBlocked
-                    ActivityFilter.CACHED -> colors.gateCached
-                    ActivityFilter.ALLOWED -> colors.gateActive
+                val activeBorder = when (filter) {
+                    ActivityFilter.ALL -> colors.vaultViolet
+                    ActivityFilter.BLOCKED -> colors.crimsonInk
+                    ActivityFilter.CACHED -> colors.periwinkleInk
+                    ActivityFilter.ALLOWED -> colors.emeraldInk
                 }
-                val activeContainer = when (filter) {
-                    ActivityFilter.ALL -> colors.gateCachedContainer
-                    ActivityFilter.BLOCKED -> colors.gateBlockedContainer
-                    ActivityFilter.CACHED -> colors.gateCachedContainer
-                    ActivityFilter.ALLOWED -> colors.gateActiveContainer
+                val activeInk = when (filter) {
+                    ActivityFilter.ALL -> colors.vaultVioletInk
+                    ActivityFilter.BLOCKED -> colors.crimsonInk
+                    ActivityFilter.CACHED -> colors.periwinkleInk
+                    ActivityFilter.ALLOWED -> colors.emeraldInk
+                }
+                val activeBg = when (filter) {
+                    ActivityFilter.ALL -> colors.vaultVioletSoft
+                    ActivityFilter.BLOCKED -> colors.crimsonSoft
+                    ActivityFilter.CACHED -> colors.periwinkleSoft
+                    ActivityFilter.ALLOWED -> colors.emeraldSoft
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) activeContainer else colors.surfaceBase)
+                        .clip(CircleShape)
+                        .background(if (selected) activeBg else colors.surfaceCard)
                         .border(
-                            2.dp,
-                            if (selected) activeAccent else colors.hairline,
-                            RoundedCornerShape(12.dp)
+                            1.dp,
+                            if (selected) activeBorder.copy(alpha = 0.65f) else colors.hairline,
+                            CircleShape
                         )
                         .clickable { onFilterSelected(filter) }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "${filter.label} $count",
                         style = NullgateTextStyles.Pill,
-                        color = if (selected) activeAccent else colors.textSecondary,
+                        color = if (selected) activeInk else colors.textSecondary,
                         maxLines = 1
                     )
                 }
@@ -196,11 +199,11 @@ fun ActivityScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (filtered.isEmpty()) {
                 item {
-                    DuoCard(contentPadding = PaddingValues(24.dp)) {
+                    VaultCard(contentPadding = PaddingValues(24.dp)) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -212,7 +215,7 @@ fun ActivityScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Try clearing your search or switching the filter pill.",
+                                text = "Try clearing your search or switching the filter chip.",
                                 style = NullgateTextStyles.Caption,
                                 color = colors.textMuted
                             )

@@ -31,7 +31,6 @@ import dev.nullgate.app.state.LatencyBucket
 import dev.nullgate.app.state.ListAttributionItem
 import dev.nullgate.app.state.QueryItem
 import dev.nullgate.app.state.QueryOutcome
-import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 import kotlin.math.sqrt
@@ -41,7 +40,7 @@ fun NullgateSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    DuoCard(
+    VaultCard(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(16.dp),
         content = content
@@ -75,67 +74,11 @@ fun SectionEyebrow(
     }
 }
 
-/**
- * Tactile Duolingo Metric Tile with colorful rounded icon badge and bold tabular figures.
- */
-@Composable
-fun MetricTile(
-    eyebrow: String,
-    value: String,
-    sublabel: String,
-    accentColor: Color,
-    lipColor: Color,
-    icon: @Composable () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = NullgateTheme.colors
-    DuoCard(
-        modifier = modifier,
-        cornerRadius = 18.dp,
-        lipHeight = 4.dp,
-        contentPadding = PaddingValues(13.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            DuoIconBadge(
-                faceColor = accentColor,
-                lipColor = lipColor,
-                size = 34.dp,
-                content = icon
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = eyebrow.uppercase(),
-                    style = NullgateTextStyles.Eyebrow,
-                    color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = value,
-                    style = NullgateTextStyles.MetricValue,
-                    color = colors.textPrimary,
-                    maxLines = 1
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = sublabel,
-            style = NullgateTextStyles.CaptionTnum,
-            color = colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
 @Composable
 fun ListAttributionBar(
     item: ListAttributionItem,
-    accentColor: Color,
+    barColor: Color,
+    inkColor: Color,
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
@@ -157,14 +100,14 @@ fun ListAttributionBar(
             Text(
                 text = "%,d · %.0f%%".format(item.hits, item.share * 100f),
                 style = NullgateTextStyles.CaptionTnum,
-                color = accentColor
+                color = inkColor
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
-        DuoGlossyProgressBar(
-            progress = item.share.coerceIn(0.06f, 1f),
-            fillColor = accentColor,
-            height = 14.dp
+        VaultLinearMeter(
+            progress = item.share.coerceIn(0.05f, 1f),
+            fillColor = barColor,
+            height = 6.dp
         )
     }
 }
@@ -202,29 +145,29 @@ fun LatencyHistogram(
             }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.gateCachedContainer)
-                    .border(1.5.dp, colors.gateCached.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .clip(CircleShape)
+                    .background(colors.vaultVioletSoft)
+                    .border(1.dp, colors.vaultViolet.copy(alpha = 0.35f), CircleShape)
                     .padding(horizontal = 9.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = "p50 %.1fms · p95 %.1fms".format(p50Ms, p95Ms),
                     style = NullgateTextStyles.Pill,
-                    color = colors.gateCached
+                    color = colors.vaultVioletInk
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        val barShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 3.dp, bottomEnd = 3.dp)
+        val barShape = RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 2.dp, bottomEnd = 2.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(106.dp)
+                .height(104.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(colors.surfaceSubtle)
-                .border(1.5.dp, colors.hairline, RoundedCornerShape(14.dp))
+                .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                 .padding(horizontal = 6.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.Bottom
@@ -232,7 +175,7 @@ fun LatencyHistogram(
             buckets.forEach { bucket ->
                 val frac = sqrt((bucket.count.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f))
                     .coerceIn(0.14f, 1f)
-                val barColor = if (bucket.isLocal) colors.gateCached else colors.beetlePurple
+                val barColor = if (bucket.isLocal) colors.vaultViolet else colors.periwinkle
                 Column(
                     modifier = Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -246,22 +189,11 @@ fun LatencyHistogram(
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.68f)
+                                .fillMaxWidth(0.62f)
                                 .fillMaxHeight(frac)
                                 .clip(barShape)
                                 .background(barColor)
-                        ) {
-                            // Subtle top specular highlight on each histogram bar
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 3.dp)
-                                    .height(3.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.30f))
-                            )
-                        }
+                        )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -281,8 +213,8 @@ fun LatencyHistogram(
 }
 
 /**
- * Tactile Duolingo Activity Query Row with jewel-tone rule badges and chunky 3D mini
- * `ALLOW` (Feather Green) / `BLOCK` (Slate/Red) push button right at the point of action.
+ * Refined Swiss Activity Query Row with quiet semantic source pills and compact hairline
+ * `Allow` (emerald tint) / `Block` (muted crimson tint) flat pill buttons.
  */
 @Composable
 fun DomainActionRow(
@@ -295,30 +227,28 @@ fun DomainActionRow(
     val displayDomain = if (privacyBlur) SampleTelemetry.redactDomain(item.domain) else item.domain
     val isBlocked = item.outcome == QueryOutcome.BLOCKED
 
-    // Distinct jewel-tone badge palette per rule source
     val (badgeText, badgeBg) = when {
         item.listName.contains("HaGeZi", ignoreCase = true) ->
-            colors.beetlePurple to colors.beetlePurpleContainer
+            colors.vaultVioletInk to colors.vaultVioletSoft
         item.listName.contains("StevenBlack", ignoreCase = true) ->
-            colors.beeGold to colors.beeGoldContainer
+            colors.amberInk to colors.amberSoft
         item.listName.contains("OISD", ignoreCase = true) || item.listName.contains("Custom Block", ignoreCase = true) ->
-            colors.gateBlocked to colors.gateBlockedContainer
+            colors.crimsonInk to colors.crimsonSoft
         item.outcome == QueryOutcome.CACHED ->
-            colors.gateCached to colors.gateCachedContainer
+            colors.periwinkleInk to colors.periwinkleSoft
         else ->
-            colors.gateActive to colors.gateActiveContainer
+            colors.emeraldInk to colors.emeraldSoft
     }
 
-    val statusColor = when (item.outcome) {
-        QueryOutcome.BLOCKED -> colors.gateBlocked
-        QueryOutcome.CACHED -> colors.gateCached
-        QueryOutcome.ALLOWED -> colors.gateActive
+    val statusDot = when (item.outcome) {
+        QueryOutcome.BLOCKED -> colors.crimsonInk
+        QueryOutcome.CACHED -> colors.periwinkleInk
+        QueryOutcome.ALLOWED -> colors.emeraldInk
     }
 
-    DuoCard(
+    VaultCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 16.dp,
-        lipHeight = 3.dp,
+        cornerRadius = 15.dp,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Row(
@@ -328,9 +258,9 @@ fun DomainActionRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(9.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
-                    .background(statusColor)
+                    .background(statusDot)
             )
 
             Column(
@@ -350,9 +280,8 @@ fun DomainActionRow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(7.dp))
                             .background(badgeBg)
-                            .border(1.dp, badgeText.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -364,9 +293,9 @@ fun DomainActionRow(
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(7.dp))
                             .background(colors.surfaceSubtle)
-                            .border(1.dp, colors.hairline, RoundedCornerShape(8.dp))
+                            .border(1.dp, colors.hairline, RoundedCornerShape(7.dp))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -385,18 +314,17 @@ fun DomainActionRow(
                 }
             }
 
-            // Chunky 3D mini ALLOW / BLOCK push button
-            DuoPushButton(
+            // Compact Swiss hairline Allow (emerald) / Block (muted crimson) pill button
+            VaultButton(
                 text = if (isBlocked) "Allow" else "Block",
                 onClick = onToggleOverride,
-                faceColor = if (isBlocked) colors.gateActive else colors.gateDanger,
-                lipColor = if (isBlocked) colors.gateActiveLip else colors.gateDangerLip,
-                textColor = Color.White,
-                height = 34.dp,
-                cornerRadius = 11.dp,
-                lipHeight = 3.dp,
-                horizontalPadding = 11.dp,
-                textStyle = NullgateTextStyles.DuoButtonSmall
+                containerColor = if (isBlocked) colors.emeraldSoft else colors.crimsonSoft,
+                borderColor = if (isBlocked) colors.emeraldInk.copy(alpha = 0.45f) else colors.crimsonInk.copy(alpha = 0.45f),
+                contentColor = if (isBlocked) colors.emeraldInk else colors.crimsonInk,
+                cornerRadius = 999.dp,
+                height = 32.dp,
+                horizontalPadding = 13.dp,
+                textStyle = NullgateTextStyles.ButtonSmall
             )
         }
     }

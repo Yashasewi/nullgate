@@ -30,8 +30,9 @@ import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
- * Glossy Duolingo-grade 24-hour stacked DNS traffic chart inside a tactile DuoCard:
- * Vibrant Fox Orange (Blocked) · Macaw Blue (Cached) · Calm Slate (Allowed).
+ * Swiss Privacy-Vault 24-hour stacked DNS traffic chart:
+ * Flat precision vertical stacked bars in NetShield Emerald (Blocked),
+ * Vault Violet (Cached), and quiet Slate-Charcoal (Forwarded).
  */
 @Composable
 fun TrafficSparklineChart(
@@ -41,9 +42,8 @@ fun TrafficSparklineChart(
     val colors = NullgateTheme.colors
     val peak = points.maxByOrNull { it.total }
     val peakTotal = (peak?.total ?: 1L).coerceAtLeast(1L)
-    val allowedBarColor = Color(0xFF52656D)
 
-    DuoCard(
+    VaultCard(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(16.dp)
     ) {
@@ -67,19 +67,11 @@ fun TrafficSparklineChart(
             }
 
             if (peak != null) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.gateBlockedContainer)
-                        .border(1.5.dp, colors.gateBlocked.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "Peak %02d:00 · %,d".format(peak.hour, peak.total),
-                        style = NullgateTextStyles.Pill,
-                        color = colors.gateBlocked
-                    )
-                }
+                Text(
+                    text = "Peak %02d:00 · %,d".format(peak.hour, peak.total),
+                    style = NullgateTextStyles.CaptionTnum,
+                    color = colors.textSecondary
+                )
             }
         }
 
@@ -90,7 +82,7 @@ fun TrafficSparklineChart(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(colors.surfaceSubtle)
-                .border(1.5.dp, colors.hairline, RoundedCornerShape(14.dp))
+                .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                 .padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
             Canvas(
@@ -104,7 +96,7 @@ fun TrafficSparklineChart(
                 listOf(0.0f, 0.5f, 1.0f).forEach { frac ->
                     val y = h * frac
                     drawLine(
-                        color = colors.hairline.copy(alpha = 0.7f),
+                        color = colors.hairline.copy(alpha = 0.65f),
                         start = Offset(0f, y),
                         end = Offset(w, y),
                         strokeWidth = 1.dp.toPx()
@@ -114,9 +106,9 @@ fun TrafficSparklineChart(
                 if (points.isEmpty()) return@Canvas
                 val n = points.size
                 val slotW = w / n.toFloat()
-                val barW = (slotW * 0.64f).coerceAtLeast(3.5.dp.toPx())
+                val barW = (slotW * 0.58f).coerceAtLeast(3.5.dp.toPx())
                 val gapV = 1.6.dp.toPx()
-                val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                val corner = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
 
                 points.forEachIndexed { idx, pt ->
                     val x = idx * slotW + (slotW - barW) / 2f
@@ -132,7 +124,7 @@ fun TrafficSparklineChart(
                     if (allowedH > 1f) {
                         val segH = allowedH.coerceAtLeast(2.5.dp.toPx())
                         drawRoundRect(
-                            color = allowedBarColor,
+                            color = colors.chartForwarded,
                             topLeft = Offset(x, cursorY - segH),
                             size = Size(barW, segH),
                             cornerRadius = corner
@@ -143,7 +135,7 @@ fun TrafficSparklineChart(
                     if (cachedH > 1f) {
                         val segH = (cachedH - gapV).coerceAtLeast(2.5.dp.toPx())
                         drawRoundRect(
-                            color = colors.gateCached,
+                            color = colors.vaultViolet,
                             topLeft = Offset(x, (cursorY - segH).coerceAtLeast(0f)),
                             size = Size(barW, segH),
                             cornerRadius = corner
@@ -154,7 +146,7 @@ fun TrafficSparklineChart(
                     if (blockedH > 1f) {
                         val segH = (blockedH - gapV).coerceAtLeast(2.5.dp.toPx())
                         drawRoundRect(
-                            color = colors.gateBlocked,
+                            color = colors.emeraldInk,
                             topLeft = Offset(x, (cursorY - segH).coerceAtLeast(0f)),
                             size = Size(barW, segH),
                             cornerRadius = corner
@@ -185,9 +177,9 @@ fun TrafficSparklineChart(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ChartLegendDot(colors.gateBlocked, "Blocked")
-            ChartLegendDot(colors.gateCached, "Cached")
-            ChartLegendDot(allowedBarColor, "Forwarded")
+            ChartLegendDot(colors.emeraldInk, "Blocked")
+            ChartLegendDot(colors.vaultViolet, "Cached")
+            ChartLegendDot(colors.chartForwarded, "Forwarded")
         }
     }
 }
@@ -200,7 +192,7 @@ private fun ChartLegendDot(color: Color, label: String) {
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .clip(CircleShape)
                 .background(color)
         )

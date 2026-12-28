@@ -112,7 +112,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.GATE,
-            assertionText = "GATE ARMED"
+            assertionText = "Protected"
         )
     }
 

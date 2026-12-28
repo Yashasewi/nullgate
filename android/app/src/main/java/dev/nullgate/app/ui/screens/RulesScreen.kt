@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
@@ -36,13 +37,13 @@ import androidx.compose.ui.unit.dp
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.RuleProfilePreset
-import dev.nullgate.app.ui.components.DuoCard
-import dev.nullgate.app.ui.components.DuoGlossyProgressBar
-import dev.nullgate.app.ui.components.DuoPushButton
 import dev.nullgate.app.ui.components.NullgateSectionCard
 import dev.nullgate.app.ui.components.SectionEyebrow
 import dev.nullgate.app.ui.components.SyncGlyphIcon
 import dev.nullgate.app.ui.components.SyncProgressBanner
+import dev.nullgate.app.ui.components.VaultButton
+import dev.nullgate.app.ui.components.VaultCard
+import dev.nullgate.app.ui.components.VaultLinearMeter
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
@@ -71,10 +72,10 @@ fun RulesScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.bgCanvas),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header + Chunky 3D Feather Green SYNC NOW Button
+        // Header + Vault Violet Sync Now Pill CTA
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -94,19 +95,17 @@ fun RulesScreen(
                     )
                 }
 
-                DuoPushButton(
+                VaultButton(
                     text = if (state.syncProgress.isSyncing) "Syncing" else "Sync Now",
                     onClick = onSyncNow,
-                    faceColor = colors.gateActive,
-                    lipColor = colors.gateActiveLip,
-                    textColor = Color.White,
-                    height = 40.dp,
-                    cornerRadius = 13.dp,
-                    lipHeight = 3.dp,
-                    horizontalPadding = 12.dp,
-                    textStyle = NullgateTextStyles.DuoButtonSmall,
+                    containerColor = colors.vaultViolet,
+                    contentColor = colors.onVaultViolet,
+                    cornerRadius = 999.dp,
+                    height = 38.dp,
+                    horizontalPadding = 14.dp,
+                    textStyle = NullgateTextStyles.ButtonSmall,
                     leadingContent = {
-                        SyncGlyphIcon(tint = Color.White)
+                        SyncGlyphIcon(tint = colors.onVaultViolet)
                     }
                 )
             }
@@ -121,7 +120,7 @@ fun RulesScreen(
             }
         }
 
-        // Tactile Compiled .ngdb Hero DuoCard + Glossy Footprint Bar + 3D Starter Profile Cards
+        // Flat Compiled .ngdb Database Card + Vault Violet Active-Ring Starter Profiles
         item {
             NullgateSectionCard {
                 SectionEyebrow(
@@ -135,24 +134,25 @@ fun RulesScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(colors.surfaceSubtle)
-                        .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
+                        .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    DbStatCol("ACTIVE RULES", "%,d".format(state.dbRules), colors.gateActive)
-                    DbStatCol("MMAP SIZE", SampleTelemetry.formatBytes(state.dbMmapBytes), colors.gateCached)
-                    DbStatCol("RELOAD", "ArcSwap", colors.beetlePurple)
+                    DbStatCol("ACTIVE RULES", "%,d".format(state.dbRules), colors.emeraldInk)
+                    DbStatCol("MMAP SIZE", SampleTelemetry.formatBytes(state.dbMmapBytes), colors.periwinkleInk)
+                    DbStatCol("RELOAD", "ArcSwap", colors.vaultVioletInk)
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
                 val densityProgress = (state.dbRules.toFloat() / 500_000f).coerceIn(0.12f, 1f)
-                DuoGlossyProgressBar(
+                VaultLinearMeter(
                     progress = densityProgress,
-                    fillColor = colors.gateCached,
-                    height = 14.dp
+                    fillColor = colors.vaultViolet,
+                    endColor = colors.emeraldInk,
+                    height = 6.dp
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = "STARTER PROFILES",
                     style = NullgateTextStyles.Eyebrow,
@@ -175,20 +175,19 @@ fun RulesScreen(
                                 state.filterLists.any { it.id == 0 && it.enabled } &&
                                     state.filterLists.none { it.id != 0 && it.enabled }
                         }
-                        DuoCard(
+                        VaultCard(
                             modifier = Modifier.weight(1f),
-                            containerColor = if (isActive) colors.gateActiveContainer else colors.surfaceSubtle,
-                            borderColor = if (isActive) colors.gateActive else colors.hairline,
-                            lipColor = if (isActive) colors.gateActiveLip else colors.cardLip,
+                            containerColor = if (isActive) colors.vaultVioletSoft else colors.surfaceSubtle,
+                            borderColor = if (isActive) colors.vaultViolet else colors.hairline,
+                            borderWidth = if (isActive) 1.5.dp else 1.dp,
                             cornerRadius = 14.dp,
-                            lipHeight = 3.dp,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
                             onClick = { onApplyPreset(preset) }
                         ) {
                             Text(
                                 text = preset.label,
                                 style = NullgateTextStyles.BodyStrong,
-                                color = if (isActive) colors.gateActive else colors.textPrimary,
+                                color = if (isActive) colors.vaultVioletInk else colors.textPrimary,
                                 maxLines = 1
                             )
                             Text(
@@ -203,7 +202,7 @@ fun RulesScreen(
             }
         }
 
-        // Filter Lists DuoCard
+        // Filter Lists Card with Clean M3 Toggles
         item {
             NullgateSectionCard {
                 Row(
@@ -217,9 +216,9 @@ fun RulesScreen(
                         color = colors.textMuted
                     )
                     Text(
-                        text = if (showAddListForm) "CANCEL" else "+ CUSTOM URL",
+                        text = if (showAddListForm) "Cancel" else "+ Custom URL",
                         style = NullgateTextStyles.Pill,
-                        color = colors.gateCached,
+                        color = colors.vaultVioletInk,
                         modifier = Modifier.clickable { showAddListForm = !showAddListForm }
                     )
                 }
@@ -231,7 +230,7 @@ fun RulesScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.surfaceSubtle)
-                            .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
+                            .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -245,7 +244,7 @@ fun RulesScreen(
                             onValueChange = { newListUrl = it },
                             placeholder = "https://example.com/domains.txt"
                         )
-                        DuoPushButton(
+                        VaultButton(
                             text = "Add List",
                             onClick = {
                                 onAddCustomList(newListName, newListUrl)
@@ -253,12 +252,11 @@ fun RulesScreen(
                                 newListUrl = ""
                                 showAddListForm = false
                             },
-                            faceColor = colors.gateActive,
-                            lipColor = colors.gateActiveLip,
-                            height = 36.dp,
-                            cornerRadius = 11.dp,
-                            lipHeight = 3.dp,
-                            textStyle = NullgateTextStyles.DuoButtonSmall,
+                            containerColor = colors.vaultViolet,
+                            contentColor = colors.onVaultViolet,
+                            cornerRadius = 999.dp,
+                            height = 34.dp,
+                            textStyle = NullgateTextStyles.ButtonSmall,
                             modifier = Modifier.align(Alignment.End)
                         )
                     }
@@ -270,7 +268,7 @@ fun RulesScreen(
                     if (idx > 0) {
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = 10.dp),
-                            thickness = 1.5.dp,
+                            thickness = 1.dp,
                             color = colors.hairline
                         )
                     }
@@ -293,16 +291,16 @@ fun RulesScreen(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(CircleShape)
                                         .background(
-                                            if (list.enabled) colors.gateActiveContainer else colors.surfaceSubtle
+                                            if (list.enabled) colors.emeraldSoft else colors.surfaceSubtle
                                         )
                                         .padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = "%,d".format(list.ruleCount),
                                         style = NullgateTextStyles.Pill,
-                                        color = if (list.enabled) colors.gateActive else colors.textSecondary
+                                        color = if (list.enabled) colors.emeraldInk else colors.textSecondary
                                     )
                                 }
                             }
@@ -321,7 +319,7 @@ fun RulesScreen(
                             onCheckedChange = { onToggleFilterList(list.id) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = colors.gateActive,
+                                checkedTrackColor = colors.vaultViolet,
                                 uncheckedThumbColor = colors.textMuted,
                                 uncheckedTrackColor = colors.surfaceSubtle,
                                 uncheckedBorderColor = colors.hairline
@@ -332,7 +330,7 @@ fun RulesScreen(
             }
         }
 
-        // Custom Overrides DuoCard with 3D Action Buttons
+        // Custom Overrides Card
         item {
             NullgateSectionCard {
                 SectionEyebrow(
@@ -352,30 +350,29 @@ fun RulesScreen(
                         placeholder = "domain.example.com",
                         modifier = Modifier.weight(1f)
                     )
-                    DuoPushButton(
+                    VaultButton(
                         text = if (newRuleAllow) "Allow" else "Block",
                         onClick = { newRuleAllow = !newRuleAllow },
-                        faceColor = if (newRuleAllow) colors.gateActive else colors.gateBlocked,
-                        lipColor = if (newRuleAllow) colors.gateActiveLip else colors.gateBlockedLip,
-                        height = 38.dp,
+                        containerColor = if (newRuleAllow) colors.emeraldSoft else colors.crimsonSoft,
+                        borderColor = if (newRuleAllow) colors.emeraldInk.copy(alpha = 0.45f) else colors.crimsonInk.copy(alpha = 0.45f),
+                        contentColor = if (newRuleAllow) colors.emeraldInk else colors.crimsonInk,
                         cornerRadius = 11.dp,
-                        lipHeight = 3.dp,
-                        horizontalPadding = 10.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall
+                        height = 36.dp,
+                        horizontalPadding = 11.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall
                     )
-                    DuoPushButton(
+                    VaultButton(
                         text = "Add",
                         onClick = {
                             onAddCustomRule(newRuleDomain, if (newRuleAllow) "allow" else "deny", true)
                             newRuleDomain = ""
                         },
-                        faceColor = colors.gateCached,
-                        lipColor = colors.gateCachedLip,
-                        height = 38.dp,
+                        containerColor = colors.vaultViolet,
+                        contentColor = colors.onVaultViolet,
                         cornerRadius = 11.dp,
-                        lipHeight = 3.dp,
-                        horizontalPadding = 11.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall
+                        height = 36.dp,
+                        horizontalPadding = 13.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall
                     )
                 }
 
@@ -385,7 +382,7 @@ fun RulesScreen(
                     if (idx > 0) {
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = 8.dp),
-                            thickness = 1.5.dp,
+                            thickness = 1.dp,
                             color = colors.hairline
                         )
                     }
@@ -402,21 +399,14 @@ fun RulesScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(
-                                        if (isAllow) colors.gateActiveContainer else colors.gateBlockedContainer
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (isAllow) colors.gateActive.copy(alpha = 0.5f) else colors.gateBlocked.copy(alpha = 0.5f),
-                                        RoundedCornerShape(8.dp)
-                                    )
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isAllow) colors.emeraldSoft else colors.crimsonSoft)
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = if (isAllow) "ALLOW" else "BLOCK",
+                                    text = if (isAllow) "Allow" else "Block",
                                     style = NullgateTextStyles.Pill,
-                                    color = if (isAllow) colors.gateActive else colors.gateBlocked
+                                    color = if (isAllow) colors.emeraldInk else colors.crimsonInk
                                 )
                             }
                             Column {
@@ -439,7 +429,7 @@ fun RulesScreen(
                         }
 
                         Text(
-                            text = "REMOVE",
+                            text = "Remove",
                             style = NullgateTextStyles.Pill,
                             color = colors.textMuted,
                             modifier = Modifier
@@ -451,7 +441,7 @@ fun RulesScreen(
             }
         }
 
-        // Rule Tester DuoCard with 3D Macaw Blue CHECK Button
+        // Rule Tester Card
         item {
             NullgateSectionCard {
                 SectionEyebrow(text = "Rule Tester")
@@ -467,16 +457,15 @@ fun RulesScreen(
                         placeholder = "Test ads.doubleclick.net…",
                         modifier = Modifier.weight(1f)
                     )
-                    DuoPushButton(
+                    VaultButton(
                         text = "Check",
                         onClick = onRunDomainTest,
-                        faceColor = colors.gateCached,
-                        lipColor = colors.gateCachedLip,
-                        height = 38.dp,
+                        containerColor = colors.vaultViolet,
+                        contentColor = colors.onVaultViolet,
                         cornerRadius = 11.dp,
-                        lipHeight = 3.dp,
-                        horizontalPadding = 13.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall
+                        height = 36.dp,
+                        horizontalPadding = 14.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall
                     )
                 }
                 state.domainTestResult?.let { result ->
@@ -488,13 +477,13 @@ fun RulesScreen(
                             "Allowed · Forwarded to ${state.config.activeUpstreamSummary()}"
                         },
                         style = NullgateTextStyles.CaptionTnum,
-                        color = if (result.blocked) colors.gateBlocked else colors.gateActive
+                        color = if (result.blocked) colors.crimsonInk else colors.emeraldInk
                     )
                 }
             }
         }
 
-        // Per-App Split Tunnel Bypass DuoCard
+        // Per-App Split Tunnel Bypass Card
         item {
             NullgateSectionCard {
                 val bypassedCount = state.installedApps.count { it.bypassed }
@@ -514,7 +503,7 @@ fun RulesScreen(
                     if (idx > 0) {
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = 8.dp),
-                            thickness = 1.5.dp,
+                            thickness = 1.dp,
                             color = colors.hairline
                         )
                     }
@@ -538,19 +527,16 @@ fun RulesScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        DuoPushButton(
+                        VaultButton(
                             text = if (app.bypassed) "Bypassed" else "Filtered",
                             onClick = { onToggleAppBypass(app.packageName) },
-                            faceColor = if (app.bypassed) colors.gateBlocked else colors.neutralFace,
-                            lipColor = if (app.bypassed) colors.gateBlockedLip else colors.neutralLip,
-                            borderColor = if (app.bypassed) null else colors.hairline,
-                            textColor = if (app.bypassed) Color.White else colors.textSecondary,
-                            showGloss = app.bypassed,
-                            height = 34.dp,
-                            cornerRadius = 10.dp,
-                            lipHeight = 3.dp,
-                            horizontalPadding = 10.dp,
-                            textStyle = NullgateTextStyles.DuoButtonSmall
+                            containerColor = if (app.bypassed) colors.amberSoft else colors.surfaceSubtle,
+                            borderColor = if (app.bypassed) colors.amber.copy(alpha = 0.5f) else colors.hairline,
+                            contentColor = if (app.bypassed) colors.amberInk else colors.textSecondary,
+                            cornerRadius = 999.dp,
+                            height = 32.dp,
+                            horizontalPadding = 12.dp,
+                            textStyle = NullgateTextStyles.ButtonSmall
                         )
                     }
                 }
@@ -589,9 +575,9 @@ private fun InlineTextField(
     val colors = NullgateTheme.colors
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(11.dp))
             .background(colors.surfaceSubtle)
-            .border(2.dp, colors.hairline, RoundedCornerShape(12.dp))
+            .border(1.dp, colors.hairline, RoundedCornerShape(11.dp))
             .padding(horizontal = 10.dp, vertical = 9.dp)
     ) {
         if (value.isEmpty()) {
@@ -607,7 +593,7 @@ private fun InlineTextField(
             onValueChange = onValueChange,
             singleLine = true,
             textStyle = NullgateTextStyles.Caption.copy(color = colors.textPrimary),
-            cursorBrush = SolidColor(colors.gateActive),
+            cursorBrush = SolidColor(colors.vaultViolet),
             modifier = Modifier.fillMaxWidth()
         )
     }

@@ -1,6 +1,6 @@
 # Nullgate
 
-**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine and a tactile Jetpack Compose UI.**
+**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine and a Swiss privacy-vault Jetpack Compose UI (Material 3 Expressive).**
 
 Nullgate filters ads, trackers, and telemetry locally on your Android device using a DNS-only `VpnService` — **zero cloud servers, zero telemetry, zero remote logs, and zero root required.**
 
@@ -34,9 +34,9 @@ Nullgate splits the problem into two strictly isolated layers:
    - **Rotating connected UDP pool + positive/negative TTL cache:** Uses an 8-socket rotating connected pool (`8` `protect_fd()` calls instead of `2,000` per 2k queries), `CLOCK_BOOTTIME` Doze-safe TTLs, RFC 2308 negative `AAAA`/`HTTPS` caching, cryptographic `getrandom` TXIDs, and strict `(peer, sock, gen, txid, question)` anti-spoofing verification.
    - **Encrypted upstreams & Android polish:** Built-in DNS-over-HTTPS (RFC 8484) and DNS-over-TLS (RFC 7858) via `rustls` + `ring`, TCP/53 fallback, fast TCP/853 DoT `RST` so apps never hang, and `0x4000` (16 KiB) ELF page alignment for Android 15/16 devices.
 
-2. **Isolated Tactile UI (`android/`, Kotlin + Jetpack Compose):**
+2. **Isolated Swiss Privacy-Vault UI (`android/`, Kotlin + Jetpack Compose + Material 3 Expressive):**
    - Runs in a **separate OS process** from `:vpn` so closing the UI unloads 100% of UI memory while protection continues silently in the background.
-   - Built with pure Jetpack Compose vector geometry (zero Lottie, zero blur shaders, zero 60fps idle animations): chunky 4dp tactile push buttons, glossy specular progress meters, Nunito rounded typography with tabular numerals (`tnum`), Dark & Light themes, an expressive pure-Canvas sentinel mascot (*Nullie*), 1-tap Allow/Block + Undo, ticking Pause countdown, and Private DNS conflict recovery.
+   - Built with pure Jetpack Compose vector geometry (zero Lottie, zero blur shaders, zero 60fps idle animations): deep Swiss ink-charcoal (`#16151E`/`#24232F`) & Swiss Alabaster (`#F5F4FA`/`#FFFFFF`) hairline cards, full-bleed emerald/amber top atmospheric status glow, NetShield-style 3-column protection strip, `Inter` typography with tabular numerals (`tnum`), 1-tap Allow/Block + Undo, ticking Pause countdown, and Private DNS conflict recovery.
 
 ---
 
@@ -74,7 +74,7 @@ nullgate/
 │       ├── vpn/                # Isolated :vpn NullgateVpnService, NativeBridge, Quick Settings Tile
 │       ├── data/               # Room WAL (25k ring + 30d rollups), DataStore, WorkManager sync
 │       ├── state/              # Reactive ViewModel, Pause countdown, Undo & Trust states
-│       └── ui/                 # Pure-Compose tactile Duolingo-inspired theme, Nullie mascot & 5 tabs
+│       └── ui/                 # Pure-Compose Swiss privacy-vault UI (Inter, M3 Expressive) & 5 tabs
 ├── scripts/build-native.sh     # One-command Android NDK cross-compile (16KB ELF aligned)
 └── docs/
     ├── BENCHMARKS.md           # Full benchmark tables, strace syscall audit & security tests

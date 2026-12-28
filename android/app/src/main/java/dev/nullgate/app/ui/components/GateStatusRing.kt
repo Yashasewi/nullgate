@@ -3,7 +3,6 @@ package dev.nullgate.app.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,324 +16,172 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
-import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
- * Duolingo-grade Hero Gate Card:
- * Pairs our expressive Nullie Shield-Owl Sentinel mascot with bold tabular telemetry,
- * glossy local-resolution progress bar, 3-way split pill, and chunky 3D tactile
- * `OFF` / `ARMED` / `PAUSE` push buttons.
+ * Proton VPN v6 × Swiss Privacy-Vault Hero Status Lockup.
+ * Floats cleanly over the full-bleed TopAtmosphericGlow with a geometric ShieldEmblem,
+ * authoritative protection status, concise live summary, and refined flat pill CTAs.
  */
 @Composable
-fun GateHeroCard(
+fun GateHeroLockup(
     state: NullgateUiState,
     onSelectOff: () -> Unit,
     onSelectArmed: () -> Unit,
     onTogglePausePicker: () -> Unit,
     onPauseDurationSelected: (Int) -> Unit,
-    onUpstreamClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val mood = resolveNullieMood(
+    val shieldState = resolveShieldState(
         gateStatus = state.gateStatus,
         privateDnsConflict = state.privateDnsConflict,
         upstreamDegraded = state.upstreamDegraded
     )
 
-    val statusAccent = when (mood) {
-        NullieMood.ARMED -> colors.gateActive
-        NullieMood.PAUSED -> colors.gateBlocked
-        NullieMood.CONFLICT -> colors.beeGold
-        NullieMood.OFF -> colors.textMuted
-    }
-    val statusContainer = when (mood) {
-        NullieMood.ARMED -> colors.gateActiveContainer
-        NullieMood.PAUSED -> colors.gateBlockedContainer
-        NullieMood.CONFLICT -> colors.beeGoldContainer
-        NullieMood.OFF -> colors.surfaceSubtle
-    }
-    val statusBadgeText = when (state.gateStatus) {
-        GateStatus.ARMED -> if (state.privateDnsConflict) "BYPASS ALERT" else "GATE ARMED"
-        GateStatus.PAUSED -> "PAUSED · ${state.formattedPauseClock}"
-        GateStatus.OFF -> "GATE STANDBY"
+    val statusColor = when (shieldState) {
+        ShieldState.PROTECTED -> colors.emeraldInk
+        ShieldState.PAUSED, ShieldState.CONFLICT -> colors.amberInk
+        ShieldState.UNPROTECTED -> colors.crimsonInk
     }
 
-    val localRate = if (state.totalQueries == 0L) 0f
-    else (state.blockedQueries + state.cachedQueries).toFloat() / state.totalQueries.toFloat()
+    val statusTitle = when (state.gateStatus) {
+        GateStatus.ARMED -> if (state.privateDnsConflict) "Bypass Detected" else "Protected"
+        GateStatus.PAUSED -> "Paused · ${state.formattedPauseClock}"
+        GateStatus.OFF -> "Unprotected"
+    }
 
-    DuoCard(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp)
-    ) {
-        // Top status pill + active encrypted upstream pill
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(statusContainer)
-                    .border(1.5.dp, statusAccent.copy(alpha = 0.55f), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(statusAccent)
-                )
-                Text(
-                    text = statusBadgeText,
-                    style = NullgateTextStyles.Eyebrow,
-                    color = statusAccent
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.surfaceElevated)
-                    .border(1.5.dp, colors.hairline, CircleShape)
-                    .clickable(onClick = onUpstreamClick)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (state.upstreamDegraded) colors.gateDanger else colors.gateActive)
-                )
-                Text(
-                    text = state.config.activeUpstreamSummary(),
-                    style = NullgateTextStyles.Pill,
-                    color = colors.textPrimary,
-                    maxLines = 1
-                )
-            }
+    val ruleCountK = (state.dbRules / 1_000L).coerceAtLeast(1L)
+    val statusSubtitle = when (state.gateStatus) {
+        GateStatus.ARMED -> "On-device DNS gate · ${state.config.activeUpstreamSummary()} · ${ruleCountK}k rules"
+        GateStatus.PAUSED -> if (state.pauseIndefinite) {
+            "DNS pass-through active · Paused until restart"
+        } else {
+            "DNS pass-through active · Auto-resumes in ${state.formattedPauseClock}"
         }
+        GateStatus.OFF -> "Local filtering inactive · Tap below to protect device"
+    }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Nullie Shield-Owl Sentinel + Bold Hero Readout
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp)
+    ) {
+        // Geometric ShieldEmblem + Authoritative Status Lockup
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            NullieSentinelMascot(
-                mood = mood,
-                size = 92.dp
+            ShieldEmblem(
+                shieldState = shieldState,
+                size = 58.dp
             )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                when (state.gateStatus) {
-                    GateStatus.ARMED -> {
-                        Text(
-                            text = "%.1f%%".format(state.blockRatePct),
-                            style = NullgateTextStyles.HeroMetric,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "TRACKERS BLOCKED TODAY",
-                            style = NullgateTextStyles.Eyebrow,
-                            color = colors.gateBlocked
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "%,d queries · %.1f%% local".format(
-                                state.totalQueries,
-                                localRate * 100f
-                            ),
-                            style = NullgateTextStyles.CaptionTnum,
-                            color = colors.textSecondary
-                        )
-                    }
+                Text(
+                    text = statusTitle,
+                    style = NullgateTextStyles.DisplayStatus,
+                    color = statusColor,
+                    maxLines = 1
+                )
+                Text(
+                    text = statusSubtitle,
+                    style = NullgateTextStyles.CaptionTnum,
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
 
-                    GateStatus.PAUSED -> {
-                        Text(
-                            text = state.formattedPauseClock,
-                            style = NullgateTextStyles.HeroClock,
-                            color = colors.gateBlocked
-                        )
-                        Text(
-                            text = if (state.pauseIndefinite) "PAUSED UNTIL RESTART" else "RESUMES AUTOMATICALLY",
-                            style = NullgateTextStyles.Eyebrow,
-                            color = colors.textSecondary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "DNS pass-through · Tap Armed to resume",
-                            style = NullgateTextStyles.Caption,
-                            color = colors.textMuted
-                        )
-                    }
+        Spacer(modifier = Modifier.height(16.dp))
 
-                    GateStatus.OFF -> {
-                        Text(
-                            text = "0.0.0.0",
-                            style = NullgateTextStyles.HeroClock,
-                            color = colors.textMuted
-                        )
-                        Text(
-                            text = "GATE DISARMED",
-                            style = NullgateTextStyles.Eyebrow,
-                            color = colors.textMuted
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Tap ARMED below to filter locally",
-                            style = NullgateTextStyles.Caption,
-                            color = colors.textSecondary
-                        )
-                    }
+        // Proton Quick-Connect Action Row (Clean flat pills, zero 3D lip)
+        when (state.gateStatus) {
+            GateStatus.OFF -> {
+                VaultButton(
+                    text = "Protect Device",
+                    onClick = onSelectArmed,
+                    containerColor = colors.vaultViolet,
+                    contentColor = colors.onVaultViolet,
+                    cornerRadius = 999.dp,
+                    height = 48.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            GateStatus.ARMED -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    VaultButton(
+                        text = "Disconnect",
+                        onClick = onSelectOff,
+                        containerColor = colors.surfaceCard,
+                        borderColor = colors.hairline,
+                        contentColor = colors.textPrimary,
+                        cornerRadius = 999.dp,
+                        height = 46.dp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VaultButton(
+                        text = if (state.showPausePicker) "Cancel Pause" else "Pause 15m",
+                        onClick = onTogglePausePicker,
+                        containerColor = if (state.showPausePicker) colors.amberSoft else colors.vaultVioletSoft,
+                        borderColor = if (state.showPausePicker) colors.amber.copy(alpha = 0.55f) else colors.vaultViolet.copy(alpha = 0.45f),
+                        contentColor = if (state.showPausePicker) colors.amberInk else colors.vaultVioletInk,
+                        cornerRadius = 999.dp,
+                        height = 46.dp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            GateStatus.PAUSED -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    VaultButton(
+                        text = "Resume Protection",
+                        onClick = onSelectArmed,
+                        containerColor = colors.vaultViolet,
+                        contentColor = colors.onVaultViolet,
+                        cornerRadius = 999.dp,
+                        height = 46.dp,
+                        modifier = Modifier.weight(1.35f)
+                    )
+                    VaultButton(
+                        text = "Disconnect",
+                        onClick = onSelectOff,
+                        containerColor = colors.surfaceCard,
+                        borderColor = colors.hairline,
+                        contentColor = colors.textSecondary,
+                        cornerRadius = 999.dp,
+                        height = 46.dp,
+                        modifier = Modifier.weight(0.85f)
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Glossy Duolingo Local Resolution / Pause Progress Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = when (state.gateStatus) {
-                    GateStatus.ARMED -> "%.1f%% handled locally · zero radio".format(localRate * 100f)
-                    GateStatus.PAUSED -> if (state.pauseIndefinite) {
-                        "Paused · Waiting for restart"
-                    } else {
-                        "Pause countdown · Auto-resumes"
-                    }
-                    GateStatus.OFF -> "Local filtering inactive · VPN stopped"
-                },
-                style = NullgateTextStyles.CaptionTnum,
-                color = colors.textSecondary
-            )
-            Text(
-                text = when (state.gateStatus) {
-                    GateStatus.ARMED -> "%,d / %,d".format(state.blockedQueries + state.cachedQueries, state.totalQueries)
-                    GateStatus.PAUSED -> if (state.pauseIndefinite) "∞" else "${state.formattedPauseClock} left"
-                    GateStatus.OFF -> "STANDBY"
-                },
-                style = NullgateTextStyles.Pill,
-                color = when (state.gateStatus) {
-                    GateStatus.ARMED -> colors.gateActive
-                    GateStatus.PAUSED -> colors.gateBlocked
-                    GateStatus.OFF -> colors.textMuted
-                }
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        DuoGlossyProgressBar(
-            progress = when (state.gateStatus) {
-                GateStatus.ARMED -> localRate
-                GateStatus.PAUSED -> {
-                    val total = (state.config.pauseDurationMinutes.coerceAtLeast(1) * 60).toFloat()
-                    (state.pauseRemainingSec / total).coerceIn(0.08f, 1f)
-                }
-                GateStatus.OFF -> 0.08f
-            },
-            fillColor = when (state.gateStatus) {
-                GateStatus.ARMED -> colors.gateActive
-                GateStatus.PAUSED -> colors.gateBlocked
-                GateStatus.OFF -> colors.textMuted
-            },
-            height = 15.dp
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // 3-Way Tabular Inline Summary
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.surfaceSubtle)
-                .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SplitStatChip(colors.gateBlocked, "Blocked", "%,d".format(state.blockedQueries))
-            SplitDivider()
-            SplitStatChip(colors.gateCached, "Cached", "%,d".format(state.cachedQueries))
-            SplitDivider()
-            SplitStatChip(colors.textSecondary, "Allowed", "%,d".format(state.allowedQueries))
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Chunky Duolingo 3D Push Buttons: OFF · ARMED · PAUSE
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val isOff = state.gateStatus == GateStatus.OFF
-            val isArmed = state.gateStatus == GateStatus.ARMED && !state.showPausePicker
-            val isPause = state.gateStatus == GateStatus.PAUSED || state.showPausePicker
-
-            DuoPushButton(
-                text = "Off",
-                onClick = onSelectOff,
-                faceColor = if (isOff) colors.gateDanger else colors.neutralFace,
-                lipColor = if (isOff) colors.gateDangerLip else colors.neutralLip,
-                borderColor = if (isOff) null else colors.hairline,
-                textColor = if (isOff) Color.White else colors.textSecondary,
-                showGloss = isOff,
-                height = 44.dp,
-                horizontalPadding = 8.dp,
-                modifier = Modifier.weight(0.85f)
-            )
-            DuoPushButton(
-                text = "Armed",
-                onClick = onSelectArmed,
-                faceColor = if (isArmed) colors.gateActive else colors.neutralFace,
-                lipColor = if (isArmed) colors.gateActiveLip else colors.neutralLip,
-                borderColor = if (isArmed) null else colors.hairline,
-                textColor = if (isArmed) Color.White else colors.textSecondary,
-                showGloss = isArmed,
-                height = 44.dp,
-                horizontalPadding = 8.dp,
-                modifier = Modifier.weight(1.25f)
-            )
-            DuoPushButton(
-                text = "Pause",
-                onClick = onTogglePausePicker,
-                faceColor = if (isPause) colors.gateBlocked else colors.neutralFace,
-                lipColor = if (isPause) colors.gateBlockedLip else colors.neutralLip,
-                borderColor = if (isPause) null else colors.hairline,
-                textColor = if (isPause) Color.White else colors.textSecondary,
-                showGloss = isPause,
-                height = 44.dp,
-                horizontalPadding = 8.dp,
-                modifier = Modifier.weight(0.95f)
-            )
-        }
-
-        // Expandable 1-Tap Forgiveness Pause Duration Strip
+        // Expandable Forgiveness Pause Duration Strip
         AnimatedVisibility(visible = state.showPausePicker) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -342,43 +189,36 @@ fun GateHeroCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DuoPushButton(
+                    VaultButton(
                         text = "15 min",
                         onClick = { onPauseDurationSelected(15) },
-                        faceColor = colors.gateBlocked,
-                        lipColor = colors.gateBlockedLip,
-                        height = 38.dp,
+                        containerColor = colors.vaultViolet,
+                        contentColor = colors.onVaultViolet,
                         cornerRadius = 12.dp,
-                        lipHeight = 3.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall,
+                        height = 38.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall,
                         modifier = Modifier.weight(1f)
                     )
-                    DuoPushButton(
+                    VaultButton(
                         text = "1 hour",
                         onClick = { onPauseDurationSelected(60) },
-                        faceColor = colors.neutralFace,
-                        lipColor = colors.neutralLip,
+                        containerColor = colors.surfaceCard,
                         borderColor = colors.hairline,
-                        textColor = colors.textPrimary,
-                        showGloss = false,
-                        height = 38.dp,
+                        contentColor = colors.textPrimary,
                         cornerRadius = 12.dp,
-                        lipHeight = 3.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall,
+                        height = 38.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall,
                         modifier = Modifier.weight(1f)
                     )
-                    DuoPushButton(
-                        text = "Restart",
+                    VaultButton(
+                        text = "Until restart",
                         onClick = { onPauseDurationSelected(0) },
-                        faceColor = colors.neutralFace,
-                        lipColor = colors.neutralLip,
+                        containerColor = colors.surfaceCard,
                         borderColor = colors.hairline,
-                        textColor = colors.textPrimary,
-                        showGloss = false,
-                        height = 38.dp,
+                        contentColor = colors.textPrimary,
                         cornerRadius = 12.dp,
-                        lipHeight = 3.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall,
+                        height = 38.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -387,44 +227,157 @@ fun GateHeroCard(
     }
 }
 
+/**
+ * NetShield-style 3-Column Protection Summary Card (`VaultCard`):
+ * Displays Blocked | Cached | Wakeups saved with crisp vertical hairlines and
+ * a sleek 6dp stacked efficiency meter.
+ */
 @Composable
-private fun SplitStatChip(
-    dotColor: Color,
-    label: String,
-    count: String
+fun NullgateShieldCard(
+    state: NullgateUiState,
+    modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    val total = state.totalQueries.coerceAtLeast(1L).toFloat()
+    val blockedFrac = state.blockedQueries / total
+    val cachedFrac = state.cachedQueries / total
+    val allowedPct = (state.allowedQueries * 100.0) / state.totalQueries.coerceAtLeast(1L)
+    val localPct = ((state.blockedQueries + state.cachedQueries) * 100.0) / state.totalQueries.coerceAtLeast(1L)
+
+    VaultCard(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(16.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(dotColor)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Nullgate Shield",
+                style = NullgateTextStyles.SectionTitle,
+                color = colors.textPrimary
+            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.emeraldSoft)
+                    .border(1.dp, colors.emeraldInk.copy(alpha = 0.28f), CircleShape)
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "%.1f%% local".format(localPct),
+                    style = NullgateTextStyles.Pill,
+                    color = colors.emeraldInk
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // 3 Clean Columns with Subtle Vertical Hairlines
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ShieldStatCol(
+                dotColor = colors.emeraldInk,
+                value = "%,d".format(state.blockedQueries),
+                label = "Blocked",
+                modifier = Modifier.weight(1f)
+            )
+            ShieldVertDivider()
+            ShieldStatCol(
+                dotColor = colors.vaultVioletInk,
+                value = "%,d".format(state.cachedQueries),
+                label = "Cached",
+                modifier = Modifier.weight(1f)
+            )
+            ShieldVertDivider()
+            ShieldStatCol(
+                dotColor = colors.periwinkleInk,
+                value = "%,d".format(state.radioWakeupsSaved),
+                label = "Wakeups saved",
+                modifier = Modifier.weight(1.1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = colors.hairline.copy(alpha = 0.65f), thickness = 1.dp)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Sleek 6dp Stacked Efficiency Meter
+        VaultStackedMeter(
+            firstFraction = blockedFrac,
+            secondFraction = cachedFrac,
+            firstColor = colors.emeraldInk,
+            secondColor = colors.vaultViolet,
+            remainderColor = colors.chartForwarded,
+            height = 6.dp
         )
-        Column {
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "%.1f%% blocked · %.1f%% cached · %.1f%% upstream".format(
+                state.blockRatePct,
+                state.cacheHitPct,
+                allowedPct
+            ),
+            style = NullgateTextStyles.CaptionTnum,
+            color = colors.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ShieldStatCol(
+    dotColor: androidx.compose.ui.graphics.Color,
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = NullgateTheme.colors
+    Column(
+        modifier = modifier.padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = value,
+            style = NullgateTextStyles.MetricValue,
+            color = colors.textPrimary,
+            maxLines = 1
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
             Text(
                 text = label,
                 style = NullgateTextStyles.Caption,
-                color = colors.textMuted
-            )
-            Text(
-                text = count,
-                style = NullgateTextStyles.CaptionTnum,
-                color = colors.textPrimary
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 @Composable
-private fun SplitDivider() {
+private fun ShieldVertDivider() {
     Box(
         modifier = Modifier
-            .width(1.5.dp)
-            .height(24.dp)
+            .padding(horizontal = 6.dp)
+            .width(1.dp)
+            .height(34.dp)
             .background(NullgateTheme.colors.hairline)
     )
 }

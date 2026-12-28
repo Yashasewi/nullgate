@@ -23,31 +23,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.ui.components.CopyGlyphIcon
-import dev.nullgate.app.ui.components.DuoCard
-import dev.nullgate.app.ui.components.DuoGlossyProgressBar
-import dev.nullgate.app.ui.components.DuoIconBadge
-import dev.nullgate.app.ui.components.DuoPushButton
 import dev.nullgate.app.ui.components.LatencyHistogram
 import dev.nullgate.app.ui.components.ListAttributionBar
 import dev.nullgate.app.ui.components.NullgateSectionCard
-import dev.nullgate.app.ui.components.NullieMood
-import dev.nullgate.app.ui.components.NullieSentinelMascot
 import dev.nullgate.app.ui.components.PrivacyEyeIcon
 import dev.nullgate.app.ui.components.SectionEyebrow
-import dev.nullgate.app.ui.components.TrophyGlyphIcon
+import dev.nullgate.app.ui.components.VaultButton
+import dev.nullgate.app.ui.components.VaultLinearMeter
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
- * Joyful Duolingo-grade "Cohort of One" Insights Screen:
- * Celebratory radio-wakeup savings hero with Nullie + Trophy badge, glossy list bars,
- * vibrant Macaw Blue/Beetle Purple latency histogram, and Bee Gold / Silver / Fox Orange rank medals.
+ * Swiss Privacy-Vault "Cohort of One" Insights Screen:
+ * Authoritative Radio Impact Hero Card with subtle emerald atmospheric wash (zero mascot),
+ * crisp Vault Violet & Periwinkle Latency Histogram, 6dp Top Triggering List meters,
+ * and Top Blocked Domains.
  */
 @Composable
 fun AnalyticsScreen(
@@ -64,10 +61,10 @@ fun AnalyticsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colors.bgCanvas),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header + Blur + 3D Copy Summary Button
+        // Header + Blur + Vault Violet Copy Pill
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -88,136 +85,130 @@ fun AnalyticsScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DuoPushButton(
+                    VaultButton(
                         text = "",
                         onClick = onTogglePrivacyBlur,
-                        faceColor = if (state.config.privacyBlur) colors.gateCached else colors.neutralFace,
-                        lipColor = if (state.config.privacyBlur) colors.gateCachedLip else colors.neutralLip,
-                        borderColor = if (state.config.privacyBlur) null else colors.hairline,
-                        showGloss = state.config.privacyBlur,
-                        height = 38.dp,
-                        cornerRadius = 12.dp,
-                        lipHeight = 3.dp,
-                        horizontalPadding = 9.dp,
+                        containerColor = if (state.config.privacyBlur) colors.vaultVioletSoft else colors.surfaceCard,
+                        borderColor = if (state.config.privacyBlur) colors.vaultViolet else colors.hairline,
+                        cornerRadius = 999.dp,
+                        height = 36.dp,
+                        horizontalPadding = 10.dp,
                         leadingContent = {
                             PrivacyEyeIcon(
                                 blurred = state.config.privacyBlur,
-                                tint = if (state.config.privacyBlur) Color.White else colors.textSecondary
+                                tint = if (state.config.privacyBlur) colors.vaultVioletInk else colors.textSecondary
                             )
                         }
                     )
 
-                    DuoPushButton(
+                    VaultButton(
                         text = "Copy",
                         onClick = onCopyRedactedSummary,
-                        faceColor = colors.gateCached,
-                        lipColor = colors.gateCachedLip,
-                        textColor = Color.White,
-                        height = 38.dp,
-                        cornerRadius = 12.dp,
-                        lipHeight = 3.dp,
-                        horizontalPadding = 11.dp,
-                        textStyle = NullgateTextStyles.DuoButtonSmall,
+                        containerColor = colors.vaultViolet,
+                        contentColor = colors.onVaultViolet,
+                        cornerRadius = 999.dp,
+                        height = 36.dp,
+                        horizontalPadding = 13.dp,
+                        textStyle = NullgateTextStyles.ButtonSmall,
                         leadingContent = {
-                            CopyGlyphIcon(tint = Color.White)
+                            CopyGlyphIcon(tint = colors.onVaultViolet)
                         }
                     )
                 }
             }
         }
 
-        // Joyful Celebration Hero DuoCard: Radio Wakeups Saved + Trophy + Nullie Mini
+        // Authoritative Radio Impact Hero Card with subtle emerald top atmospheric wash
         item {
-            DuoCard(
-                borderColor = colors.gateActive.copy(alpha = 0.55f),
-                lipColor = colors.gateActiveLip.copy(alpha = 0.55f),
-                contentPadding = PaddingValues(16.dp)
+            val shape = RoundedCornerShape(18.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(colors.surfaceCard)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to colors.emeraldSoft,
+                                0.55f to Color.Transparent
+                            )
+                        )
+                    )
+                    .border(1.dp, colors.emeraldInk.copy(alpha = 0.30f), shape)
+                    .padding(16.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        DuoIconBadge(
-                            faceColor = colors.beeGold,
-                            lipColor = colors.beeGoldLip,
-                            size = 32.dp
-                        ) {
-                            TrophyGlyphIcon(tint = Color(0xFF2B2004), size = 17.dp)
-                        }
-                        Column {
-                            Text(
-                                text = "RADIO WAKEUPS SAVED",
-                                style = NullgateTextStyles.Eyebrow,
-                                color = colors.beeGold
-                            )
-                            Text(
-                                text = "24-hour quiet shield",
-                                style = NullgateTextStyles.Caption,
-                                color = colors.textSecondary
-                            )
-                        }
+                        Text(
+                            text = "RADIO WAKEUPS SAVED",
+                            style = NullgateTextStyles.Eyebrow,
+                            color = colors.emeraldInk
+                        )
+                        Text(
+                            text = "24-hour quiet shield",
+                            style = NullgateTextStyles.Caption,
+                            color = colors.textMuted
+                        )
                     }
 
-                    NullieSentinelMascot(mood = NullieMood.ARMED, size = 54.dp)
-                }
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "%,d".format(state.radioWakeupsSaved),
+                            style = NullgateTextStyles.HeroMetric,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = "modem bursts avoided",
+                            style = NullgateTextStyles.BodyStrong,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
 
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                    Spacer(modifier = Modifier.height(5.dp))
                     Text(
-                        text = "%,d".format(state.radioWakeupsSaved),
-                        style = NullgateTextStyles.HeroMetric,
-                        color = colors.gateActive
+                        text = "%,d queries resolved locally on-device without waking your cellular or Wi-Fi radio.".format(localTotal),
+                        style = NullgateTextStyles.Caption,
+                        color = colors.textSecondary
                     )
-                    Text(
-                        text = "modem bursts avoided!",
-                        style = NullgateTextStyles.BodyStrong,
-                        color = colors.textPrimary,
-                        modifier = Modifier.padding(bottom = 5.dp)
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    VaultLinearMeter(
+                        progress = (localPct / 100.0).toFloat(),
+                        fillColor = colors.emeraldInk,
+                        endColor = colors.vaultViolet,
+                        height = 6.dp
                     )
-                }
 
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "%,d queries resolved locally on-device without waking your cellular or Wi-Fi radio.".format(localTotal),
-                    style = NullgateTextStyles.Caption,
-                    color = colors.textSecondary
-                )
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                Spacer(modifier = Modifier.height(10.dp))
-                DuoGlossyProgressBar(
-                    progress = (localPct / 100.0).toFloat(),
-                    fillColor = colors.gateActive,
-                    height = 14.dp
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.surfaceSubtle)
-                        .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
-                        .padding(11.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    ImpactMiniStat("LOCAL RATE", "%.1f%%".format(localPct), colors.gateActive)
-                    ImpactMiniStat("CACHE HIT", "%.1f%%".format(state.cacheHitPct), colors.gateCached)
-                    ImpactMiniStat("BLOCKED", "%.1f%%".format(state.blockRatePct), colors.gateBlocked)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceSubtle)
+                            .border(1.dp, colors.hairline, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        ImpactMiniStat("LOCAL RATE", "%.1f%%".format(localPct), colors.emeraldInk)
+                        ImpactMiniStat("CACHE HIT", "%.1f%%".format(state.cacheHitPct), colors.vaultVioletInk)
+                        ImpactMiniStat("BLOCKED", "%.1f%%".format(state.blockRatePct), colors.periwinkleInk)
+                    }
                 }
             }
         }
 
-        // Vibrant Macaw Blue & Beetle Purple Latency Histogram
+        // Crisp Vault Violet & Periwinkle Latency Histogram
         item {
             LatencyHistogram(
                 buckets = state.latencyBuckets,
@@ -226,7 +217,7 @@ fun AnalyticsScreen(
             )
         }
 
-        // Top Triggering Lists with Glossy Duolingo Progress Bars
+        // Top Triggering Lists with Sleek 6dp Progress Bars
         item {
             NullgateSectionCard {
                 SectionEyebrow(
@@ -236,24 +227,28 @@ fun AnalyticsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     state.listAttribution.forEachIndexed { idx, entry ->
-                        val barAccent = when (idx) {
-                            0 -> colors.gateBlocked
-                            1 -> colors.beetlePurple
-                            2 -> colors.gateCached
-                            else -> colors.gateActive
+                        val (barCol, inkCol) = when (idx) {
+                            0 -> colors.emeraldInk to colors.emeraldInk
+                            1 -> colors.vaultViolet to colors.vaultVioletInk
+                            2 -> colors.periwinkle to colors.periwinkleInk
+                            else -> colors.amber to colors.amberInk
                         }
-                        ListAttributionBar(item = entry, accentColor = barAccent)
+                        ListAttributionBar(
+                            item = entry,
+                            barColor = barCol,
+                            inkColor = inkCol
+                        )
                     }
                 }
             }
         }
 
-        // Top Blocked Domains with Bee Gold #1 / Silver #2 / Fox Orange #3 Rank Medals
+        // Top Blocked Domains
         item {
             NullgateSectionCard {
                 SectionEyebrow(
                     text = "Top Blocked Domains",
-                    trailing = if (state.config.privacyBlur) "REDACTED" else "24H"
+                    trailing = if (state.config.privacyBlur) "Redacted" else "24h"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -261,7 +256,7 @@ fun AnalyticsScreen(
                     if (idx > 0) {
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = 8.dp),
-                            thickness = 1.5.dp,
+                            thickness = 1.dp,
                             color = colors.hairline
                         )
                     }
@@ -281,7 +276,24 @@ fun AnalyticsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            RankMedalBadge(rank = idx + 1)
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx == 0) colors.vaultVioletSoft else colors.surfaceSubtle)
+                                    .border(
+                                        1.dp,
+                                        if (idx == 0) colors.vaultViolet.copy(alpha = 0.45f) else colors.hairline,
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    style = NullgateTextStyles.Pill,
+                                    color = if (idx == 0) colors.vaultVioletInk else colors.textSecondary
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = displayName,
@@ -300,15 +312,14 @@ fun AnalyticsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.gateBlockedContainer)
-                                .border(1.5.dp, colors.gateBlocked.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .clip(CircleShape)
+                                .background(colors.crimsonSoft)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
                         ) {
                             Text(
                                 text = "%,d".format(item.hits),
                                 style = NullgateTextStyles.Pill,
-                                color = colors.gateBlocked
+                                color = colors.crimsonInk
                             )
                         }
                     }
@@ -329,7 +340,12 @@ fun AnalyticsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val accentList = listOf(colors.gateCached, colors.beetlePurple, colors.gateActive, colors.gateBlocked)
+                    val accentList = listOf(
+                        colors.vaultVioletInk,
+                        colors.periwinkleInk,
+                        colors.emeraldInk,
+                        colors.amberInk
+                    )
                     listOf("A", "AAAA", "HTTPS", "OTHER").forEachIndexed { idx, qt ->
                         val count = state.qtypeCounts[qt] ?: 0L
                         val pct = (count * 100.0) / totalQ.toDouble()
@@ -338,7 +354,7 @@ fun AnalyticsScreen(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(colors.surfaceSubtle)
-                                .border(2.dp, colors.hairline, RoundedCornerShape(14.dp))
+                                .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
                                 .padding(vertical = 10.dp, horizontal = 6.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -369,39 +385,6 @@ fun AnalyticsScreen(
 }
 
 @Composable
-private fun RankMedalBadge(rank: Int) {
-    val colors = NullgateTheme.colors
-    val (bg, lip, textCol) = when (rank) {
-        1 -> Triple(colors.beeGold, colors.beeGoldLip, Color(0xFF2B2004))
-        2 -> Triple(Color(0xFFC5D3DB), Color(0xFF8EA1AC), Color(0xFF131F24))
-        3 -> Triple(colors.gateBlocked, colors.gateBlockedLip, Color.White)
-        else -> Triple(colors.surfaceElevated, colors.cardLip, colors.textSecondary)
-    }
-
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(lip)
-            .padding(bottom = 2.5.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(bg),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "#$rank",
-                style = NullgateTextStyles.Pill,
-                color = textCol
-            )
-        }
-    }
-}
-
-@Composable
 private fun ImpactMiniStat(
     label: String,
     value: String,
@@ -415,7 +398,7 @@ private fun ImpactMiniStat(
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(accent)
             )
