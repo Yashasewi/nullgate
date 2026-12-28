@@ -194,7 +194,7 @@ class NullgateViewModel(
             it.copy(
                 upstreamDegraded = false,
                 upstreamErrorMessage = null,
-                transientMessage = "Switched upstream to ${next.label} ${next.protocolBadge}"
+                transientMessage = "Switched DNS provider to ${next.label}"
             )
         }
     }
@@ -382,7 +382,7 @@ class NullgateViewModel(
             )
             state.copy(
                 filterLists = state.filterLists + item,
-                transientMessage = "Added $cleanName · Sync to compile"
+                transientMessage = "Added $cleanName"
             )
         }
     }
@@ -395,7 +395,7 @@ class NullgateViewModel(
                 it.copy(
                     syncProgress = SyncProgressState(
                         isSyncing = true,
-                        statusText = "Compiling %,d rules → mmap…".format(rulesCount),
+                        statusText = "Updating filter lists…",
                         progress = 0.65f
                     )
                 )
@@ -404,8 +404,8 @@ class NullgateViewModel(
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(isSyncing = false),
-                    lastSyncLabel = "Synced just now",
-                    transientMessage = "Compiled %,d rules · Hot-reloaded .ngdb".format(rulesCount)
+                    lastSyncLabel = "Updated just now",
+                    transientMessage = "Updated %,d domains".format(rulesCount)
                 )
             }
         }

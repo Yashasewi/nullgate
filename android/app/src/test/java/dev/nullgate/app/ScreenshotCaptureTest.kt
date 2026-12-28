@@ -44,7 +44,6 @@ class ScreenshotCaptureTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private fun screenshotDir(): File {
-        // Resolve <repo>/nullgate/docs/screenshots cleanly regardless of Gradle working directory
         val candidates = listOf(
             File("../docs/screenshots"),
             File("../../docs/screenshots"),
@@ -59,7 +58,8 @@ class ScreenshotCaptureTest {
     private fun renderAndCapture(
         filename: String,
         initialState: NullgateUiState,
-        destination: NullgateDestination,
+        destination: NullgateDestination = NullgateDestination.HOME,
+        showSummary: Boolean = false,
         assertionText: String
     ) {
         val vm = NullgateViewModel(
@@ -73,7 +73,8 @@ class ScreenshotCaptureTest {
                 NullgateRootScreen(
                     state = state,
                     viewModel = vm,
-                    initialDestination = destination
+                    initialDestination = destination,
+                    initialShowSummary = showSummary
                 )
             }
         }
@@ -111,8 +112,8 @@ class ScreenshotCaptureTest {
                     firstRunBannerDismissed = true
                 )
             ),
-            destination = NullgateDestination.GATE,
-            assertionText = "Protected"
+            destination = NullgateDestination.HOME,
+            assertionText = "Blocking ads and trackers"
         )
     }
 
@@ -127,8 +128,8 @@ class ScreenshotCaptureTest {
                     firstRunBannerDismissed = true
                 )
             ),
-            destination = NullgateDestination.GATE,
-            assertionText = "24-HOUR DNS ACTIVITY"
+            destination = NullgateDestination.HOME,
+            assertionText = "View today's summary"
         )
     }
 
@@ -146,8 +147,8 @@ class ScreenshotCaptureTest {
                     firstRunBannerDismissed = true
                 )
             ),
-            destination = NullgateDestination.GATE,
-            assertionText = "Gate paused · Resumes in 14:48"
+            destination = NullgateDestination.HOME,
+            assertionText = "Resumes automatically in 14:48"
         )
     }
 
@@ -178,8 +179,8 @@ class ScreenshotCaptureTest {
                     firstRunBannerDismissed = true
                 )
             ),
-            destination = NullgateDestination.RULES,
-            assertionText = "OISD Big"
+            destination = NullgateDestination.LISTS,
+            assertionText = "420,330 domains active"
         )
     }
 
@@ -194,8 +195,9 @@ class ScreenshotCaptureTest {
                     firstRunBannerDismissed = true
                 )
             ),
-            destination = NullgateDestination.INSIGHTS,
-            assertionText = "LATENCY DISTRIBUTION"
+            destination = NullgateDestination.HOME,
+            showSummary = true,
+            assertionText = "Radio wakeups avoided today"
         )
     }
 
@@ -211,7 +213,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.SETTINGS,
-            assertionText = "UPSTREAM ENCRYPTED DNS"
+            assertionText = "0.3.0-alpha"
         )
     }
 }

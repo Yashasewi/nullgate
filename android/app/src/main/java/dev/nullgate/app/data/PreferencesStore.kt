@@ -179,9 +179,17 @@ data class NullgateConfig(
         )
     }
 
+    fun activeProviderName(): String = when (upstreamPreset) {
+        UpstreamPreset.CLOUDFLARE_DOH, UpstreamPreset.CLOUDFLARE_DOT -> "Cloudflare"
+        UpstreamPreset.QUAD9_DOH, UpstreamPreset.QUAD9_DOT -> "Quad9"
+        UpstreamPreset.MULLVAD_DOH -> "Mullvad"
+        UpstreamPreset.ADGUARD_DOH -> "AdGuard"
+        UpstreamPreset.CUSTOM -> "Custom"
+    }
+
     fun activeUpstreamSummary(): String {
         return if (upstreamPreset == UpstreamPreset.CUSTOM) {
-            "Custom ${customProtocol.uppercase()} · $customSni"
+            "Custom ${customProtocol.uppercase()} ($customSni)"
         } else {
             "${upstreamPreset.label} ${upstreamPreset.protocolBadge}"
         }

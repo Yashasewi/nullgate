@@ -1,10 +1,9 @@
 package dev.nullgate.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,36 +12,41 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nullgate.app.BuildConfig
 import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.state.NullgateUiState
-import dev.nullgate.app.ui.components.CopyGlyphIcon
-import dev.nullgate.app.ui.components.NullgateSectionCard
-import dev.nullgate.app.ui.components.SectionEyebrow
-import dev.nullgate.app.ui.components.VaultButton
-import dev.nullgate.app.ui.components.VaultCard
-import dev.nullgate.app.ui.components.VaultLinearMeter
+import dev.nullgate.app.ui.components.CalmHairline
+import dev.nullgate.app.ui.components.CalmPillButton
+import dev.nullgate.app.ui.components.CalmRadioIndicator
+import dev.nullgate.app.ui.components.CalmSegmentedControl
+import dev.nullgate.app.ui.components.CalmSwitch
+import dev.nullgate.app.ui.components.DisclosureChevronIcon
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 import kotlin.math.abs
+
+private data class SimpleDnsProvider(
+    val preset: UpstreamPreset,
+    val title: String,
+    val subtitle: String,
+    val matches: (UpstreamPreset) -> Boolean
+)
 
 @Composable
 fun SettingsScreen(
@@ -66,439 +70,380 @@ fun SettingsScreen(
 ) {
     val colors = NullgateTheme.colors
     val config = state.config
+    val context = LocalContext.current
+    val appVersion = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+    }
+
+    var advancedExpanded by remember { mutableStateOf(false) }
     val ttlSteps = listOf(5, 15, 30, 60, 120, 300, 600, 1800, 3600)
+
+    val providers = remember {
+        listOf(
+            SimpleDnsProvider(
+                preset = UpstreamPreset.CLOUDFLARE_DOH,
+                title = "Cloudflare",
+                subtitle = "Fastest everyday DNS",
+                matches = { it == UpstreamPreset.CLOUDFLARE_DOH || it == UpstreamPreset.CLOUDFLARE_DOT }
+            ),
+            SimpleDnsProvider(
+                preset = UpstreamPreset.QUAD9_DOH,
+                title = "Quad9",
+                subtitle = "Blocks known malware",
+                matches = { it == UpstreamPreset.QUAD9_DOH || it == UpstreamPreset.QUAD9_DOT }
+            ),
+            SimpleDnsProvider(
+                preset = UpstreamPreset.MULLVAD_DOH,
+                title = "Mullvad",
+                subtitle = "Zero-log Swedish DNS",
+                matches = { it == UpstreamPreset.MULLVAD_DOH }
+            ),
+            SimpleDnsProvider(
+                preset = UpstreamPreset.CUSTOM,
+                title = "Custom",
+                subtitle = "Your own encrypted server",
+                matches = { it == UpstreamPreset.CUSTOM || it == UpstreamPreset.ADGUARD_DOH }
+            )
+        )
+    }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bgCanvas),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(colors.canvas),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 36.dp)
     ) {
-        // Header
+        // Plain heading
         item {
+            Text(
+                text = "Settings",
+                style = NullgateTextStyles.ScreenTitle,
+                color = colors.textPrimary
+            )
+        }
+
+        // Section: DNS provider (clean hairline-divided radio list of 4 simple rows)
+        item {
+            Spacer(modifier = Modifier.height(26.dp))
+            Text(
+                text = "DNS provider",
+                style = NullgateTextStyles.SectionTitle,
+                color = colors.textSecondary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            providers.forEachIndexed { idx, provider ->
+                if (idx > 0) {
+                    CalmHairline()
+                }
+                val selected = provider.matches(config.upstreamPreset)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.RadioButton) {
+                            onSelectUpstreamPreset(provider.preset)
+                        }
+                        .padding(vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = provider.title,
+                            style = NullgateTextStyles.RowTitle,
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            text = provider.subtitle,
+                            style = NullgateTextStyles.Caption,
+                            color = colors.textSecondary
+                        )
+                    }
+                    CalmRadioIndicator(selected = selected)
+                }
+            }
+        }
+
+        // Section: Appearance (clean 3-way segmented pill)
+        item {
+            Spacer(modifier = Modifier.height(28.dp))
+            Text(
+                text = "Appearance",
+                style = NullgateTextStyles.SectionTitle,
+                color = colors.textSecondary
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            CalmSegmentedControl(
+                options = ThemeMode.entries,
+                selected = config.themeMode,
+                labelFor = { it.label },
+                onSelect = onSelectThemeMode
+            )
+        }
+
+        // Section: Protection (2 clean hairline toggle rows)
+        item {
+            Spacer(modifier = Modifier.height(28.dp))
+            Text(
+                text = "Protection",
+                style = NullgateTextStyles.SectionTitle,
+                color = colors.textSecondary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            SettingsToggleRow(
+                title = "Device cache",
+                subtitle = "Faster replies, less battery",
+                checked = config.cacheEnabled,
+                onCheckedChange = onToggleCacheEnabled
+            )
+            CalmHairline()
+            SettingsToggleRow(
+                title = "Block port 853 bypass",
+                subtitle = "Stops apps bypassing Nullgate",
+                checked = config.fastRejectDot853,
+                onCheckedChange = onToggleFastRejectDot853
+            )
+        }
+
+        // Section: Advanced (collapsible disclosure row, collapsed by default)
+        item {
+            Spacer(modifier = Modifier.height(24.dp))
+            CalmHairline()
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { advancedExpanded = !advancedExpanded }
+                    .padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
-                        text = "Settings",
-                        style = NullgateTextStyles.ScreenTitle,
+                        text = "Advanced",
+                        style = NullgateTextStyles.RowTitleStrong,
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "Encrypted upstream, blocking & TTL engine",
+                        text = "Block response, cache timers, backup, version $appVersion",
                         style = NullgateTextStyles.Caption,
-                        color = colors.textMuted
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.surfaceCard)
-                        .border(1.dp, colors.hairline, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = "v0.1.0 · Local",
-                        style = NullgateTextStyles.Pill,
                         color = colors.textSecondary
                     )
                 }
+                DisclosureChevronIcon(
+                    expanded = advancedExpanded,
+                    tint = colors.textSecondary
+                )
             }
-        }
 
-        // 2-Column Flat Hairline Encrypted DNS Cards (#6D4AFF border + emerald active dot)
-        item {
-            NullgateSectionCard {
-                SectionEyebrow(
-                    text = "Upstream Encrypted DNS",
-                    trailing = config.activeUpstreamSummary()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                val curated = listOf(
-                    UpstreamPreset.CLOUDFLARE_DOH,
-                    UpstreamPreset.QUAD9_DOH,
-                    UpstreamPreset.MULLVAD_DOH,
-                    UpstreamPreset.ADGUARD_DOH,
-                    UpstreamPreset.CLOUDFLARE_DOT,
-                    UpstreamPreset.QUAD9_DOT
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    curated.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            pair.forEach { preset ->
-                                UpstreamPresetTile(
-                                    preset = preset,
-                                    selected = config.upstreamPreset == preset,
-                                    onClick = { onSelectUpstreamPreset(preset) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                    UpstreamPresetTile(
-                        preset = UpstreamPreset.CUSTOM,
-                        selected = config.upstreamPreset == UpstreamPreset.CUSTOM,
-                        onClick = { onSelectUpstreamPreset(UpstreamPreset.CUSTOM) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-
-        // Sleek Segmented Block Response Mode + Refined Block Response TTL Stepper
-        item {
-            NullgateSectionCard {
-                SectionEyebrow(
-                    text = "Block Response Mode",
-                    trailing = config.blockMode.label
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // M3 Expressive Segmented Control
-                Row(
+            AnimatedVisibility(visible = advancedExpanded) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(colors.surfaceSubtle)
-                        .border(1.dp, colors.hairline, RoundedCornerShape(13.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(top = 6.dp)
                 ) {
-                    BlockMode.entries.forEach { mode ->
-                        val selected = config.blockMode == mode
-                        VaultButton(
-                            text = when (mode) {
+                    // Block response mode
+                    Text(
+                        text = "Block response",
+                        style = NullgateTextStyles.SectionTitle,
+                        color = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    CalmSegmentedControl(
+                        options = BlockMode.entries,
+                        selected = config.blockMode,
+                        labelFor = { mode ->
+                            when (mode) {
                                 BlockMode.NULL_IP -> "0.0.0.0"
                                 BlockMode.NXDOMAIN -> "NXDomain"
                                 BlockMode.NODATA_SOA -> "NoData"
-                            },
-                            onClick = { onSelectBlockMode(mode) },
-                            containerColor = if (selected) colors.vaultViolet else Color.Transparent,
-                            contentColor = if (selected) colors.onVaultViolet else colors.textSecondary,
-                            cornerRadius = 10.dp,
-                            height = 36.dp,
-                            horizontalPadding = 6.dp,
+                            }
+                        },
+                        onSelect = onSelectBlockMode
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = config.blockMode.detail,
+                        style = NullgateTextStyles.Caption,
+                        color = colors.textSecondary
+                    )
+
+                    Spacer(modifier = Modifier.height(18.dp))
+                    val nearestIdx = ttlSteps.indices.minByOrNull {
+                        abs(ttlSteps[it] - config.blockTtlSec)
+                    } ?: 4
+                    AdvancedStepperRow(
+                        label = "Block TTL",
+                        valueText = "${config.blockTtlSec}s",
+                        onDecrement = {
+                            onBlockTtlChanged(ttlSteps[(nearestIdx - 1).coerceAtLeast(0)])
+                        },
+                        onIncrement = {
+                            onBlockTtlChanged(ttlSteps[(nearestIdx + 1).coerceAtMost(ttlSteps.lastIndex)])
+                        }
+                    )
+
+                    CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    // Cache timers + flush
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Cache timers",
+                            style = NullgateTextStyles.SectionTitle,
+                            color = colors.textSecondary
+                        )
+                        Text(
+                            text = "Flush cache",
+                            style = NullgateTextStyles.ButtonSmall,
+                            color = colors.textPrimary,
+                            modifier = Modifier
+                                .clickable(onClick = onFlushCache)
+                                .padding(vertical = 4.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    AdvancedStepperRow(
+                        label = "Min TTL",
+                        valueText = "${config.cacheMinTtlSec}s",
+                        onDecrement = { onCacheMinTtlChanged((config.cacheMinTtlSec - 15).coerceAtLeast(0)) },
+                        onIncrement = { onCacheMinTtlChanged((config.cacheMinTtlSec + 15).coerceAtMost(600)) }
+                    )
+                    AdvancedStepperRow(
+                        label = "Max TTL",
+                        valueText = "${config.cacheMaxTtlSec / 3600}h",
+                        onDecrement = { onCacheMaxTtlChanged((config.cacheMaxTtlSec - 3600).coerceAtLeast(3600)) },
+                        onIncrement = { onCacheMaxTtlChanged((config.cacheMaxTtlSec + 3600).coerceAtMost(172_800)) }
+                    )
+                    AdvancedStepperRow(
+                        label = "Negative TTL",
+                        valueText = "${config.cacheNegativeTtlSec}s",
+                        onDecrement = { onCacheNegativeTtlChanged((config.cacheNegativeTtlSec - 15).coerceAtLeast(0)) },
+                        onIncrement = { onCacheNegativeTtlChanged((config.cacheNegativeTtlSec + 15).coerceAtMost(600)) }
+                    )
+                    AdvancedStepperRow(
+                        label = "Serve stale",
+                        valueText = "${config.cacheServeStaleSec}s",
+                        onDecrement = { onCacheServeStaleChanged((config.cacheServeStaleSec - 10).coerceAtLeast(0)) },
+                        onIncrement = { onCacheServeStaleChanged((config.cacheServeStaleSec + 10).coerceAtMost(300)) }
+                    )
+
+                    CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    SettingsToggleRow(
+                        title = "Start on boot",
+                        subtitle = "Turn on protection automatically after restart",
+                        checked = config.startOnBoot,
+                        onCheckedChange = onToggleStartOnBoot
+                    )
+
+                    CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    // Backup & diagnostics
+                    Text(
+                        text = "Backup and diagnostics",
+                        style = NullgateTextStyles.SectionTitle,
+                        color = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CalmPillButton(
+                            text = "Export JSON",
+                            onClick = onExportConfig,
+                            containerColor = colors.surfaceSubtle,
+                            borderColor = colors.divider,
+                            contentColor = colors.textPrimary,
+                            height = 40.dp,
+                            horizontalPadding = 14.dp,
+                            textStyle = NullgateTextStyles.ButtonSmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CalmPillButton(
+                            text = "Import JSON",
+                            onClick = onImportConfigSample,
+                            containerColor = colors.surfaceSubtle,
+                            borderColor = colors.divider,
+                            contentColor = colors.textPrimary,
+                            height = 40.dp,
+                            horizontalPadding = 14.dp,
                             textStyle = NullgateTextStyles.ButtonSmall,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = config.blockMode.detail,
-                    style = NullgateTextStyles.Caption,
-                    color = colors.textSecondary
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-                val nearestIdx = ttlSteps.indices.minByOrNull { abs(ttlSteps[it] - config.blockTtlSec) } ?: 4
-                val ttlFraction = ((nearestIdx + 1).toFloat() / ttlSteps.size.toFloat()).coerceIn(0.11f, 1f)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "BLOCK RESPONSE TTL",
-                        style = NullgateTextStyles.Eyebrow,
-                        color = colors.textMuted
-                    )
-                    Text(
-                        text = if (config.blockTtlSec >= 60) {
-                            "${config.blockTtlSec}s (${config.blockTtlSec / 60}m)"
-                        } else {
-                            "${config.blockTtlSec}s"
-                        },
-                        style = NullgateTextStyles.CaptionTnum,
-                        color = colors.vaultVioletInk
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    VaultStepperButton(
-                        symbol = "−",
-                        onClick = {
-                            val prev = (nearestIdx - 1).coerceAtLeast(0)
-                            onBlockTtlChanged(ttlSteps[prev])
-                        }
-                    )
-                    VaultLinearMeter(
-                        progress = ttlFraction,
-                        fillColor = colors.vaultViolet,
-                        endColor = colors.emeraldInk,
-                        height = 6.dp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    VaultStepperButton(
-                        symbol = "+",
-                        onClick = {
-                            val next = (nearestIdx + 1).coerceAtMost(ttlSteps.lastIndex)
-                            onBlockTtlChanged(ttlSteps[next])
-                        }
-                    )
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 12.dp),
-                    thickness = 1.dp,
-                    color = colors.hairline
-                )
-
-                SettingsToggleRow(
-                    title = "Fast-reject TCP/853 DoT",
-                    subtitle = "Prevent apps with hardcoded DoT from hanging or bypassing",
-                    checked = config.fastRejectDot853,
-                    onCheckedChange = onToggleFastRejectDot853
-                )
-            }
-        }
-
-        // Local DNS Cache Card
-        item {
-            NullgateSectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "LOCAL DNS CACHE",
-                        style = NullgateTextStyles.Eyebrow,
-                        color = colors.textMuted
-                    )
-                    Text(
-                        text = "Flush Cache",
-                        style = NullgateTextStyles.Pill,
-                        color = colors.vaultVioletInk,
-                        modifier = Modifier.clickable(onClick = onFlushCache)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                SettingsToggleRow(
-                    title = "On-device response cache",
-                    subtitle = "Answer repeated lookups in <50 µs without radio wakeup",
-                    checked = config.cacheEnabled,
-                    onCheckedChange = onToggleCacheEnabled
-                )
-
-                if (config.cacheEnabled) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Column(
+
+                    CalmPillButton(
+                        text = "Copy redacted diagnostics",
+                        onClick = onCopyDiagnostics,
+                        containerColor = colors.surfaceSubtle,
+                        borderColor = colors.divider,
+                        contentColor = colors.textPrimary,
+                        height = 40.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        textStyle = NullgateTextStyles.ButtonSmall
+                    )
+
+                    CalmHairline(modifier = Modifier.padding(vertical = 14.dp))
+
+                    // Engine & Version readout
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(colors.surfaceSubtle)
-                            .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        CacheStepperRow(
-                            label = "Min TTL",
-                            valueText = "${config.cacheMinTtlSec}s",
-                            onDecrement = { onCacheMinTtlChanged((config.cacheMinTtlSec - 15).coerceAtLeast(0)) },
-                            onIncrement = { onCacheMinTtlChanged((config.cacheMinTtlSec + 15).coerceAtMost(600)) }
+                        Text(
+                            text = "Engine",
+                            style = NullgateTextStyles.Caption,
+                            color = colors.textSecondary
                         )
-                        CacheStepperRow(
-                            label = "Max TTL",
-                            valueText = "${config.cacheMaxTtlSec / 3600}h",
-                            onDecrement = { onCacheMaxTtlChanged((config.cacheMaxTtlSec - 3600).coerceAtLeast(3600)) },
-                            onIncrement = { onCacheMaxTtlChanged((config.cacheMaxTtlSec + 3600).coerceAtMost(172_800)) }
-                        )
-                        CacheStepperRow(
-                            label = "Negative TTL",
-                            valueText = "${config.cacheNegativeTtlSec}s",
-                            onDecrement = { onCacheNegativeTtlChanged((config.cacheNegativeTtlSec - 15).coerceAtLeast(0)) },
-                            onIncrement = { onCacheNegativeTtlChanged((config.cacheNegativeTtlSec + 15).coerceAtMost(600)) }
-                        )
-                        CacheStepperRow(
-                            label = "Serve-Stale Grace",
-                            valueText = "${config.cacheServeStaleSec}s",
-                            onDecrement = { onCacheServeStaleChanged((config.cacheServeStaleSec - 10).coerceAtLeast(0)) },
-                            onIncrement = { onCacheServeStaleChanged((config.cacheServeStaleSec + 10).coerceAtMost(300)) }
+                        Text(
+                            text = "%.1f MB mmap engine".format(state.engineRssMb),
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textPrimary
                         )
                     }
-                }
-            }
-        }
-
-        // Appearance & Startup
-        item {
-            NullgateSectionCard {
-                SectionEyebrow(text = "Appearance & Startup")
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(colors.surfaceSubtle)
-                        .border(1.dp, colors.hairline, RoundedCornerShape(13.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        val selected = config.themeMode == mode
-                        VaultButton(
-                            text = mode.label,
-                            onClick = { onSelectThemeMode(mode) },
-                            containerColor = if (selected) colors.vaultViolet else Color.Transparent,
-                            contentColor = if (selected) colors.onVaultViolet else colors.textSecondary,
-                            cornerRadius = 10.dp,
-                            height = 36.dp,
-                            horizontalPadding = 8.dp,
-                            textStyle = NullgateTextStyles.ButtonSmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                SettingsToggleRow(
-                    title = "Start gate on boot",
-                    subtitle = "Arm local DNS automatically after device restart",
-                    checked = config.startOnBoot,
-                    onCheckedChange = onToggleStartOnBoot
-                )
-            }
-        }
-
-        // Portability & Diagnostics
-        item {
-            NullgateSectionCard {
-                SectionEyebrow(text = "Portability & Diagnostics")
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VaultButton(
-                        text = "Export JSON",
-                        onClick = onExportConfig,
-                        containerColor = colors.surfaceSubtle,
-                        borderColor = colors.hairline,
-                        contentColor = colors.textPrimary,
-                        cornerRadius = 12.dp,
-                        height = 40.dp,
-                        textStyle = NullgateTextStyles.ButtonSmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    VaultButton(
-                        text = "Import JSON",
-                        onClick = onImportConfigSample,
-                        containerColor = colors.surfaceSubtle,
-                        borderColor = colors.hairline,
-                        contentColor = colors.textPrimary,
-                        cornerRadius = 12.dp,
-                        height = 40.dp,
-                        textStyle = NullgateTextStyles.ButtonSmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(9.dp))
-
-                VaultButton(
-                    text = "Copy Redacted Diagnostics",
-                    onClick = onCopyDiagnostics,
-                    containerColor = colors.vaultViolet,
-                    contentColor = colors.onVaultViolet,
-                    cornerRadius = 999.dp,
-                    height = 42.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                    leadingContent = {
-                        CopyGlyphIcon(tint = colors.onVaultViolet)
-                    }
-                )
-            }
-        }
-
-        item { Spacer(modifier = Modifier.height(6.dp)) }
-    }
-}
-
-@Composable
-private fun UpstreamPresetTile(
-    preset: UpstreamPreset,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = NullgateTheme.colors
-    VaultCard(
-        modifier = modifier,
-        containerColor = if (selected) colors.vaultVioletSoft else colors.surfaceSubtle,
-        borderColor = if (selected) colors.vaultViolet else colors.hairline,
-        borderWidth = if (selected) 1.5.dp else 1.dp,
-        cornerRadius = 14.dp,
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                if (selected) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(colors.emeraldInk)
-                    )
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "App version",
+                            style = NullgateTextStyles.Caption,
+                            color = colors.textSecondary
+                        )
+                        Text(
+                            text = appVersion,
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textPrimary
+                        )
+                    }
                 }
-                Text(
-                    text = preset.label.removeSuffix(" DoT"),
-                    style = NullgateTextStyles.BodyStrong,
-                    color = if (selected) colors.textPrimary else colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (selected) colors.vaultViolet else colors.surfaceCard)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = preset.protocolBadge,
-                    style = NullgateTextStyles.Pill,
-                    color = if (selected) colors.onVaultViolet else colors.textMuted
-                )
             }
         }
-        Spacer(modifier = Modifier.height(3.dp))
-        Text(
-            text = preset.subtitle,
-            style = NullgateTextStyles.Caption,
-            color = if (selected) colors.textSecondary else colors.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -511,14 +456,21 @@ private fun SettingsToggleRow(
 ) {
     val colors = NullgateTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
                 text = title,
-                style = NullgateTextStyles.BodyStrong,
+                style = NullgateTextStyles.RowTitle,
                 color = colors.textPrimary
             )
             Text(
@@ -527,22 +479,15 @@ private fun SettingsToggleRow(
                 color = colors.textSecondary
             )
         }
-        Switch(
+        CalmSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = colors.vaultViolet,
-                uncheckedThumbColor = colors.textMuted,
-                uncheckedTrackColor = colors.surfaceSubtle,
-                uncheckedBorderColor = colors.hairline
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }
 
 @Composable
-private fun CacheStepperRow(
+private fun AdvancedStepperRow(
     label: String,
     valueText: String,
     onDecrement: () -> Unit,
@@ -550,45 +495,48 @@ private fun CacheStepperRow(
 ) {
     val colors = NullgateTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = label,
-            style = NullgateTextStyles.BodyStrong,
-            color = colors.textSecondary
+            style = NullgateTextStyles.BodySmall,
+            color = colors.textPrimary
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            VaultStepperButton("−", onDecrement)
+            CalmPillButton(
+                text = "−",
+                onClick = onDecrement,
+                containerColor = colors.surfaceSubtle,
+                borderColor = colors.divider,
+                contentColor = colors.textPrimary,
+                height = 32.dp,
+                horizontalPadding = 0.dp,
+                modifier = Modifier.width(34.dp)
+            )
             Text(
                 text = valueText,
                 style = NullgateTextStyles.CaptionTnum,
                 color = colors.textPrimary,
-                modifier = Modifier.width(42.dp),
+                modifier = Modifier.width(48.dp),
                 textAlign = TextAlign.Center
             )
-            VaultStepperButton("+", onIncrement)
+            CalmPillButton(
+                text = "+",
+                onClick = onIncrement,
+                containerColor = colors.surfaceSubtle,
+                borderColor = colors.divider,
+                contentColor = colors.textPrimary,
+                height = 32.dp,
+                horizontalPadding = 0.dp,
+                modifier = Modifier.width(34.dp)
+            )
         }
     }
-}
-
-@Composable
-private fun VaultStepperButton(symbol: String, onClick: () -> Unit) {
-    val colors = NullgateTheme.colors
-    VaultButton(
-        text = symbol,
-        onClick = onClick,
-        containerColor = colors.surfaceCard,
-        borderColor = colors.hairline,
-        contentColor = colors.textPrimary,
-        cornerRadius = 10.dp,
-        height = 32.dp,
-        horizontalPadding = 0.dp,
-        textStyle = NullgateTextStyles.SectionTitle,
-        modifier = Modifier.width(34.dp)
-    )
 }

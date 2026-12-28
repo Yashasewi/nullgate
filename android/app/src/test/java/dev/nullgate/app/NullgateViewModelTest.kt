@@ -5,6 +5,7 @@ import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
+import dev.nullgate.app.state.ActivityFilter
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
@@ -217,5 +218,19 @@ class NullgateViewModelTest {
         assertFalse(summary.contains("doubleclick.net"))
         assertFalse(diag.contains("doubleclick.net"))
         assertTrue(diag.contains("Nullgate Diagnostics"))
+    }
+
+    @Test
+    fun activityAllowedFilterIncludesCachedAndPlainProviderNames() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.setActivityFilter(ActivityFilter.ALLOWED)
+        val allowed = vm.uiState.value.filteredQueries
+        assertTrue(allowed.any { it.outcome == QueryOutcome.CACHED })
+        assertTrue(allowed.any { it.outcome == QueryOutcome.ALLOWED })
+        assertTrue(allowed.none { it.outcome == QueryOutcome.BLOCKED })
+
+        assertEquals("Cloudflare", vm.uiState.value.config.activeProviderName())
+        vm.selectUpstreamPreset(UpstreamPreset.QUAD9_DOH)
+        assertEquals("Quad9", vm.uiState.value.config.activeProviderName())
     }
 }

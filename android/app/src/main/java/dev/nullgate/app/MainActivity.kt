@@ -12,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModel
@@ -37,7 +38,7 @@ class MainActivity : ComponentActivity() {
             viewModel.armGateNow()
         } else {
             viewModel.dismissPreVpnDisclosure()
-            viewModel.showMessage("VPN permission declined · Gate remains off")
+            viewModel.showMessage("VPN permission declined")
         }
     }
 
@@ -60,8 +61,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-            LaunchedEffect(state.config.themeMode) {
-                val darkBar = state.config.themeMode != ThemeMode.LIGHT
+            val isSystemDark = isSystemInDarkTheme()
+            val darkBar = when (state.config.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemDark
+            }
+            LaunchedEffect(darkBar) {
                 enableEdgeToEdge(
                     statusBarStyle = if (darkBar) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
