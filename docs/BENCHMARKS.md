@@ -69,3 +69,25 @@ All 13 unit, security, and integration tests pass across consecutive runs with z
 |---|---|---:|---|---|
 | `arm64-v8a` | `libnullgate.so` | **1.9 MiB** | `0x4000` (16 KiB Android 15/16 compliant) | 12 / 12 `NativeBridge` methods |
 | `x86_64` | `libnullgate.so` | **2.2 MiB** | `0x4000` (16 KiB Android 15/16 compliant) | 12 / 12 `NativeBridge` methods |
+
+---
+
+## 5. Android 16 ARM64 Emulator Benchmarks (`v0.3.0-alpha-r14`, Debug APK)
+
+> **Environment & Transparency Notes**
+> - **Device:** Android 16 (API 36, `arm64-v8a`) `Medium_Phone_API_36.1` emulator running on Apple Silicon (HVF).
+> - **Build:** Unminified **Debug APK** (`nullgate-v0.3.0-alpha-r14-debug.apk`, `isMinifyEnabled = false`), armed on live `tun0` with Cloudflare DoH (`10.111.222.2:53` / `fd00:111:222::2:53`).
+> - **Honest caveats:** Emulator measurements reflect Android 16 ART + Linux `tun0` behavior on Apple Silicon HVF, **not** physical smartphone SoC timings or cellular/Wi-Fi modem battery drain. Debug builds carry unminified ART/Compose overhead compared to R8-shrunk release builds; `rules.ngdb` during this run was an empty `520 B` mmap header (`NGDB0001`).
+
+| Metric | Measured Result (`v0.3.0-alpha-r14` Debug) | Notes |
+|---|---:|---|
+| **Headless `:vpn` idle CPU (15.014s)** | **0.00% (`0` ticks / `0 ms`)** | Pure `epoll_wait` sleep (`utime 84→84`, `stime 10→10`) |
+| **Headless `:vpn` Native Heap PSS** | **3.56 MiB (`3,648 KB`)** | Rust engine + DoH/TLS + JNI; **0 KB Graphics** |
+| **Headless `:vpn` Total PSS** | **66.3 MiB (`67,906 KB`)** | Unminified Debug ART/Room overhead (`Java Heap 12.7 MiB`, `Private Other 34.2 MiB`) |
+| **UI Process Memory (`dev.nullgate.app`)** | **88.3 MiB open → 0 KB killed** | Killing UI reclaims 100% UI RAM; `:vpn` PID & `tun0` stay live |
+| **Rust Positive Cache Hit (`query_log`)** | **13 µs (`0.013 ms`)** | Cold Cloudflare DoH `A` lookup: `61.9–76.3 ms` |
+| **Negative Cache Hit (`ads.doubleclick.net`)** | **4–5 ms** (shell roundtrip) | Cold lookup `170 ms` → ~35× faster cached |
+| **Warm `ACTION_REBUILD_TUN` Swap** | **13 ms** (`tun0` re-established) | `116 ms` to `CONNECTED`, `134 ms` validated; **6/6** swaps on same `:vpn` PID |
+| **Compose Frame Pacing (`gfxinfo`, 412 frames)** | **4.61% jank (`19/412`)** | `0` missed Vsync, `0` slow bitmap uploads (`p50 17ms`, `p90 23ms`, `p95 29ms`, `p99 53ms`) |
+| **Cold Start Latency (`am start -W`, 5 runs)** | **636 ms median** | Range `616–651 ms` (`bindApp` median `84 ms`), Debug APK |
+| **Crash / Panic / ANR Audit** | **0 crashes / 0 ANRs / 0 panics** | Verified across fresh install, consent, 6 warm `tun0` swaps & UI kill/reopen |
