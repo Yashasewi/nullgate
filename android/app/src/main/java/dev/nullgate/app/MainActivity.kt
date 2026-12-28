@@ -1,12 +1,15 @@
 package dev.nullgate.app
 
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -15,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,6 +27,7 @@ import dev.nullgate.app.data.PackageManagerAppsSource
 import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.state.GateStatus
+import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.ui.NullgateRootScreen
 import dev.nullgate.app.ui.theme.NullgateTheme
@@ -32,11 +37,34 @@ import dev.nullgate.app.vpn.SystemTrustChecks
 class MainActivity : ComponentActivity() {
 
     private lateinit var viewModel: NullgateViewModel
+    private var lastLocalGateActionAtMs: Long = 0L
+
+    private val vpnStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!::viewModel.isInitialized) return
+            if (intent?.action != NullgateVpnService.ACTION_STATE_CHANGED) return
+            val state = intent.getStringExtra(NullgateVpnService.EXTRA_GATE_STATE) ?: return
+            val pauseUntilMs = intent.getLongExtra(NullgateVpnService.EXTRA_PAUSE_UNTIL_MS, 0L)
+            when (state) {
+                NullgateVpnService.STATE_ARMED -> viewModel.syncExternalGateState(GateStatus.ARMED)
+                NullgateVpnService.STATE_PAUSED -> {
+                    if (pauseUntilMs <= 0L) {
+                        viewModel.syncExternalGateState(GateStatus.PAUSED, pauseRemainingSec = 0, pauseIndefinite = true)
+                    } else {
+                        val remSec = ((pauseUntilMs - System.currentTimeMillis()) / 1_000L).toInt().coerceAtLeast(1)
+                        viewModel.syncExternalGateState(GateStatus.PAUSED, pauseRemainingSec = remSec, pauseIndefinite = false)
+                    }
+                }
+                else -> viewModel.syncExternalGateState(GateStatus.OFF)
+            }
+        }
+    }
 
     private val vpnConsentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == RESULT_OK) {
+            lastLocalGateActionAtMs = SystemClock.elapsedRealtime()
             startVpnServiceCommand(NullgateVpnService.ACTION_START)
             viewModel.armGateNow()
         } else {
@@ -50,6 +78,7 @@ class MainActivity : ComponentActivity() {
 
         val store = PreferencesStore(applicationContext)
         val appsSource = PackageManagerAppsSource(applicationContext)
+        val resolvedGate = NullgateVpnService.resolveCurrentGateStatus(applicationContext)
         viewModel = ViewModelProvider(
             this,
             object : ViewModelProvider.Factory {
@@ -58,6 +87,11 @@ class MainActivity : ComponentActivity() {
                     return NullgateViewModel(
                         preferencesStore = store,
                         installedAppsSource = appsSource,
+                        initialState = NullgateUiState(
+                            gateStatus = resolvedGate.status,
+                            pauseRemainingSec = resolvedGate.pauseRemainingSec,
+                            pauseIndefinite = resolvedGate.pauseIndefinite
+                        ),
                         onConfigApplied = { config, rebuildTunnel ->
                             syncLiveVpnConfig(config, rebuildTunnel)
                         }
@@ -104,10 +138,12 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onRequestArmVpn = { handleArmRequest() },
                     onDisarmVpn = {
+                        lastLocalGateActionAtMs = SystemClock.elapsedRealtime()
                         startVpnServiceCommand(NullgateVpnService.ACTION_STOP)
                         viewModel.disarmGate()
                     },
                     onPauseVpn = { minutes ->
+                        lastLocalGateActionAtMs = SystemClock.elapsedRealtime()
                         val intent = Intent(this, NullgateVpnService::class.java).apply {
                             action = NullgateVpnService.ACTION_PAUSE
                             putExtra(NullgateVpnService.EXTRA_PAUSE_MINUTES, minutes)
@@ -116,6 +152,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.pauseForMinutes(minutes)
                     },
                     onResumeVpn = {
+                        lastLocalGateActionAtMs = SystemClock.elapsedRealtime()
                         startVpnServiceCommand(NullgateVpnService.ACTION_RESUME)
                         viewModel.resumeGateNow()
                     },
@@ -138,8 +175,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            vpnStateReceiver,
+            IntentFilter(NullgateVpnService.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(vpnStateReceiver) }
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        reconcileGateStatusIfNeeded()
         refreshTrustChecks()
         notifyUiPresence(active = true)
     }
@@ -147,6 +200,25 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         notifyUiPresence(active = false)
         super.onPause()
+    }
+
+    private fun reconcileGateStatusIfNeeded() {
+        if (!::viewModel.isInitialized) return
+        val permissionRevoked = runCatching { VpnService.prepare(this) != null }.getOrDefault(false)
+        if (permissionRevoked) {
+            if (viewModel.uiState.value.gateStatus != GateStatus.OFF) {
+                viewModel.syncExternalGateState(GateStatus.OFF)
+            }
+            return
+        }
+        // Avoid racing with an in-flight local consent/start/pause action just triggered milliseconds ago
+        if (SystemClock.elapsedRealtime() - lastLocalGateActionAtMs < 2_500L) return
+        val resolved = NullgateVpnService.resolveCurrentGateStatus(applicationContext)
+        viewModel.syncExternalGateState(
+            status = resolved.status,
+            pauseRemainingSec = resolved.pauseRemainingSec,
+            pauseIndefinite = resolved.pauseIndefinite
+        )
     }
 
     private fun handleArmRequest() {
@@ -159,6 +231,7 @@ class MainActivity : ComponentActivity() {
                 vpnConsentLauncher.launch(prepareIntent)
             }
         } else {
+            lastLocalGateActionAtMs = SystemClock.elapsedRealtime()
             startVpnServiceCommand(NullgateVpnService.ACTION_START)
             viewModel.armGateNow()
         }

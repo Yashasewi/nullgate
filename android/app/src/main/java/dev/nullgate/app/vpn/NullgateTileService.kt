@@ -71,9 +71,12 @@ class NullgateTileService : TileService() {
     }
 
     private fun readCurrentState(): String {
-        val prefs = getSharedPreferences(NullgateVpnService.RUNTIME_PREFS, Context.MODE_PRIVATE)
-        return prefs.getString(NullgateVpnService.KEY_GATE_STATE, NullgateVpnService.STATE_OFF)
-            ?: NullgateVpnService.STATE_OFF
+        val resolved = NullgateVpnService.resolveCurrentGateStatus(applicationContext)
+        return when (resolved.status) {
+            dev.nullgate.app.state.GateStatus.ARMED -> NullgateVpnService.STATE_ARMED
+            dev.nullgate.app.state.GateStatus.PAUSED -> NullgateVpnService.STATE_PAUSED
+            dev.nullgate.app.state.GateStatus.OFF -> NullgateVpnService.STATE_OFF
+        }
     }
 
     private fun updateTile(tileState: Int, subtitle: String) {

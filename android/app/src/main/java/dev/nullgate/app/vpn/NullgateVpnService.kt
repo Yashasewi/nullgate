@@ -15,6 +15,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
 import dev.nullgate.app.MainActivity
@@ -25,6 +26,7 @@ import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.data.QueryLogEntity
+import dev.nullgate.app.state.GateStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,12 +38,69 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+
+@Serializable
+data class VpnRuntimeSnapshot(
+    val state: String = NullgateVpnService.STATE_OFF,
+    val pauseUntilMs: Long = 0L,
+    val updatedAtMs: Long = 0L
+)
+
+data class ResolvedGateStatus(
+    val status: GateStatus,
+    val pauseRemainingSec: Int = 0,
+    val pauseIndefinite: Boolean = false
+)
+
+/**
+ * Pure deterministic resolver for UI/Tile startup so fresh installs before VPN consent never show
+ * "Protected", while active VPNs and in-boot pauses restore accurately across processes.
+ */
+fun resolveHonestGateStatus(
+    vpnPermissionGranted: Boolean,
+    hasActiveVpnTransport: Boolean,
+    snapshot: VpnRuntimeSnapshot,
+    nowMs: Long,
+    uptimeMs: Long
+): ResolvedGateStatus {
+    if (!vpnPermissionGranted) {
+        return ResolvedGateStatus(GateStatus.OFF)
+    }
+    return when (snapshot.state) {
+        NullgateVpnService.STATE_ARMED -> {
+            if (hasActiveVpnTransport) {
+                ResolvedGateStatus(GateStatus.ARMED)
+            } else {
+                ResolvedGateStatus(GateStatus.OFF)
+            }
+        }
+        NullgateVpnService.STATE_PAUSED -> {
+            val writtenThisBoot = snapshot.updatedAtMs <= 0L ||
+                (nowMs - snapshot.updatedAtMs) <= uptimeMs + 5_000L
+            if (!writtenThisBoot) {
+                ResolvedGateStatus(GateStatus.OFF)
+            } else if (snapshot.pauseUntilMs == 0L) {
+                ResolvedGateStatus(GateStatus.PAUSED, pauseRemainingSec = 0, pauseIndefinite = true)
+            } else if (snapshot.pauseUntilMs > nowMs) {
+                val remSec = ((snapshot.pauseUntilMs - nowMs) / 1_000L).toInt().coerceAtLeast(1)
+                ResolvedGateStatus(GateStatus.PAUSED, pauseRemainingSec = remSec, pauseIndefinite = false)
+            } else if (hasActiveVpnTransport) {
+                ResolvedGateStatus(GateStatus.ARMED)
+            } else {
+                ResolvedGateStatus(GateStatus.OFF)
+            }
+        }
+        else -> ResolvedGateStatus(GateStatus.OFF)
+    }
+}
 
 /**
  * Headless DNS filtering VPN service running inside its own `:vpn` process
@@ -57,6 +116,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
     private lateinit var database: NullgateDatabase
 
     private val engineHandle = AtomicLong(0L)
+    private val tunnelSessionId = AtomicLong(0L)
     private val isRunning = AtomicBoolean(false)
     private val isPaused = AtomicBoolean(false)
     private val isUiBound = AtomicBoolean(false)
@@ -310,6 +370,10 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             return@withLock
         }
 
+        // Invalidate the outgoing session before stopping the epoll loop so its `finally` block
+        // recognizes an intentional warm rebuild and never clears `isRunning`.
+        tunnelSessionId.incrementAndGet()
+
         // Stop epoll loop and wait past upstream timeout (3s) so two loops never contend on one handle
         NativeBridge.stopVpnLoop(handle)
         val oldThread = vpnLoopThread
@@ -348,17 +412,29 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
 
         tunInterface = newPfd
         appliedSplitPlan = nextPlan
+        isRunning.set(true)
+        if (analyticsJob?.isActive != true) {
+            startAnalyticsBatchLoop()
+        }
         launchVpnLoopThread(handle, newPfd.fd)
     }
 
     private fun launchVpnLoopThread(handle: Long, tunFd: Int) {
+        val sessionId = tunnelSessionId.incrementAndGet()
         vpnLoopThread = thread(name = "nullgate-epoll-loop", isDaemon = false) {
             try {
                 NativeBridge.startVpnLoop(handle, tunFd, this@NullgateVpnService)
             } finally {
-                if (isRunning.get() && !isPaused.get() && engineHandle.get() == handle && tunInterface?.fd == tunFd) {
-                    // Unexpected exit — clean up gracefully
+                if (
+                    tunnelSessionId.get() == sessionId &&
+                    isRunning.get() &&
+                    !isPaused.get() &&
+                    engineHandle.get() == handle &&
+                    tunInterface?.fd == tunFd
+                ) {
+                    // Unexpected exit of the active session — clean up gracefully
                     isRunning.set(false)
+                    publishRuntimeState(STATE_OFF, 0L)
                 }
             }
         }
@@ -406,6 +482,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
     }
 
     private fun tearDownTunnelAndEngineLocked() {
+        tunnelSessionId.incrementAndGet()
         isRunning.set(false)
         appliedSplitPlan = null
         appliedEngineConfigJson = null
@@ -667,6 +744,15 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             .putLong(KEY_PAUSE_UNTIL_MS, pauseUntilMs)
             .apply()
 
+        writeCrossProcessRuntimeState(
+            applicationContext,
+            VpnRuntimeSnapshot(
+                state = state,
+                pauseUntilMs = pauseUntilMs,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+
         sendBroadcast(
             Intent(ACTION_STATE_CHANGED)
                 .setPackage(packageName)
@@ -692,9 +778,11 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
 
     override fun onDestroy() {
         // Non-blocking immediate signal to unwind native epoll loop cleanly without risking Main ANR
+        tunnelSessionId.incrementAndGet()
         val handle = engineHandle.getAndSet(0L)
         isRunning.set(false)
         isPaused.set(false)
+        publishRuntimeState(STATE_OFF, 0L)
         if (handle != 0L) {
             NativeBridge.stopVpnLoop(handle)
             val threadToJoin = vpnLoopThread
@@ -744,6 +832,58 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         const val STATE_OFF = "off"
         const val STATE_ARMED = "armed"
         const val STATE_PAUSED = "paused"
+
+        private const val RUNTIME_SNAPSHOT_FILENAME = "nullgate_runtime_state.json"
+
+        fun writeCrossProcessRuntimeState(context: Context, snapshot: VpnRuntimeSnapshot) {
+            runCatching {
+                val target = File(context.filesDir, RUNTIME_SNAPSHOT_FILENAME)
+                val tmp = File(context.filesDir, "$RUNTIME_SNAPSHOT_FILENAME.tmp")
+                val payload = NativeBridge.json.encodeToString(snapshot).toByteArray(Charsets.UTF_8)
+                FileOutputStream(tmp).use { out ->
+                    out.write(payload)
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
+                if (!tmp.renameTo(target)) {
+                    target.writeBytes(payload)
+                    tmp.delete()
+                }
+            }
+        }
+
+        fun readCrossProcessRuntimeState(context: Context): VpnRuntimeSnapshot {
+            return runCatching {
+                val file = File(context.filesDir, RUNTIME_SNAPSHOT_FILENAME)
+                if (!file.exists()) return VpnRuntimeSnapshot()
+                NativeBridge.json.decodeFromString<VpnRuntimeSnapshot>(file.readText(Charsets.UTF_8))
+            }.getOrDefault(VpnRuntimeSnapshot())
+        }
+
+        fun hasActiveVpnTransport(context: Context): Boolean {
+            return runCatching {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return false
+                @Suppress("DEPRECATION")
+                cm.allNetworks.any { network ->
+                    cm.getNetworkCapabilities(network)
+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                }
+            }.getOrDefault(false)
+        }
+
+        fun resolveCurrentGateStatus(context: Context): ResolvedGateStatus {
+            val permissionGranted = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
+            val vpnTransportUp = hasActiveVpnTransport(context)
+            val snapshot = readCrossProcessRuntimeState(context)
+            return resolveHonestGateStatus(
+                vpnPermissionGranted = permissionGranted,
+                hasActiveVpnTransport = vpnTransportUp,
+                snapshot = snapshot,
+                nowMs = System.currentTimeMillis(),
+                uptimeMs = SystemClock.elapsedRealtime()
+            )
+        }
 
         fun ensureNotificationChannel(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return

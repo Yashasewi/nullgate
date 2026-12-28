@@ -124,6 +124,52 @@ class NullgateViewModel(
         }
     }
 
+    fun syncExternalGateState(
+        status: GateStatus,
+        pauseRemainingSec: Int = 0,
+        pauseIndefinite: Boolean = false
+    ) {
+        when (status) {
+            GateStatus.OFF -> {
+                pauseTickerJob?.cancel()
+                pauseTickerJob = null
+                _uiState.update {
+                    it.copy(
+                        gateStatus = GateStatus.OFF,
+                        pauseRemainingSec = 0,
+                        pauseIndefinite = false
+                    )
+                }
+            }
+            GateStatus.ARMED -> {
+                pauseTickerJob?.cancel()
+                pauseTickerJob = null
+                _uiState.update {
+                    it.copy(
+                        gateStatus = GateStatus.ARMED,
+                        pauseRemainingSec = 0,
+                        pauseIndefinite = false,
+                        showPreVpnDisclosure = false
+                    )
+                }
+            }
+            GateStatus.PAUSED -> {
+                pauseTickerJob?.cancel()
+                pauseTickerJob = null
+                _uiState.update {
+                    it.copy(
+                        gateStatus = GateStatus.PAUSED,
+                        pauseRemainingSec = if (pauseIndefinite) 0 else pauseRemainingSec.coerceAtLeast(0),
+                        pauseIndefinite = pauseIndefinite
+                    )
+                }
+                if (autoStartClock && !pauseIndefinite && pauseRemainingSec > 0) {
+                    startPauseCountdownLoop()
+                }
+            }
+        }
+    }
+
     fun pauseForMinutes(minutes: Int) {
         pauseTickerJob?.cancel()
         pauseTickerJob = null
