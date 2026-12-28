@@ -27,9 +27,9 @@ enum class ActivityFilter(val label: String) {
 }
 
 enum class RuleProfilePreset(val label: String, val subtitle: String, val ruleEstimate: String) {
-    BALANCED("Balanced", "OISD Big + HaGeZi", "420k rules"),
-    STRICT("Strict", "All 3 lists enabled", "468k rules"),
-    MINIMAL("Minimal", "OISD Big only", "249k rules")
+    MINIMAL("Light", "OISD Big only", "249k rules"),
+    BALANCED("Standard", "OISD Big and HaGeZi", "420k rules"),
+    STRICT("Strict", "All 3 lists enabled", "468k rules")
 }
 
 data class QueryItem(
@@ -93,7 +93,6 @@ data class NullgateUiState(
     val gateStatus: GateStatus = GateStatus.ARMED,
     val pauseRemainingSec: Int = 0,
     val pauseIndefinite: Boolean = false,
-    val showPausePicker: Boolean = false,
     val showPreVpnDisclosure: Boolean = false,
     val config: NullgateConfig = NullgateConfig(),
 
@@ -141,6 +140,12 @@ data class NullgateUiState(
     val pendingUndo: UndoOverrideAction? = null,
     val transientMessage: String? = null
 ) {
+    val localHandledCount: Long
+        get() = blockedQueries + cachedQueries
+
+    val localHandledPct: Double
+        get() = if (totalQueries == 0L) 0.0 else (localHandledCount * 100.0) / totalQueries
+
     val blockRatePct: Double
         get() = if (totalQueries == 0L) 0.0 else (blockedQueries * 100.0) / totalQueries
 
@@ -179,12 +184,11 @@ data class NullgateUiState(
                     ActivityFilter.ALL -> true
                     ActivityFilter.BLOCKED -> item.outcome == QueryOutcome.BLOCKED
                     ActivityFilter.CACHED -> item.outcome == QueryOutcome.CACHED
-                    ActivityFilter.ALLOWED -> item.outcome == QueryOutcome.ALLOWED
+                    ActivityFilter.ALLOWED -> item.outcome == QueryOutcome.ALLOWED || item.outcome == QueryOutcome.CACHED
                 }
                 val matchesSearch = q.isEmpty() ||
                     item.domain.lowercase().contains(q) ||
-                    item.listName.lowercase().contains(q) ||
-                    item.qtype.lowercase().contains(q)
+                    item.listName.lowercase().contains(q)
                 matchesFilter && matchesSearch
             }
         }

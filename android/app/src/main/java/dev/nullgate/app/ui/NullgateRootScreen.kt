@@ -1,5 +1,6 @@
 package dev.nullgate.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,14 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -30,19 +30,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.ui.components.ActivityNavIcon
-import dev.nullgate.app.ui.components.GateNavIcon
-import dev.nullgate.app.ui.components.InsightsNavIcon
+import dev.nullgate.app.ui.components.CalmHairline
+import dev.nullgate.app.ui.components.HomeNavIcon
+import dev.nullgate.app.ui.components.ListsNavIcon
 import dev.nullgate.app.ui.components.PreVpnDisclosureCard
-import dev.nullgate.app.ui.components.RulesNavIcon
 import dev.nullgate.app.ui.components.SettingsNavIcon
 import dev.nullgate.app.ui.screens.ActivityScreen
 import dev.nullgate.app.ui.screens.AnalyticsScreen
@@ -54,10 +54,9 @@ import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 enum class NullgateDestination(val label: String) {
-    GATE("Gate"),
+    HOME("Home"),
     ACTIVITY("Activity"),
-    RULES("Rules"),
-    INSIGHTS("Insights"),
+    LISTS("Lists"),
     SETTINGS("Settings")
 }
 
@@ -65,7 +64,8 @@ enum class NullgateDestination(val label: String) {
 fun NullgateRootScreen(
     state: NullgateUiState,
     viewModel: NullgateViewModel,
-    initialDestination: NullgateDestination = NullgateDestination.GATE,
+    initialDestination: NullgateDestination = NullgateDestination.HOME,
+    initialShowSummary: Boolean = false,
     onRequestArmVpn: () -> Unit = { viewModel.armGateNow() },
     onDisarmVpn: () -> Unit = { viewModel.disarmGate() },
     onPauseVpn: (Int) -> Unit = { viewModel.pauseForMinutes(it) },
@@ -79,7 +79,16 @@ fun NullgateRootScreen(
 ) {
     val colors = NullgateTheme.colors
     var currentTab by remember(initialDestination) { mutableStateOf(initialDestination) }
+    var showSummary by remember(initialShowSummary) { mutableStateOf(initialShowSummary) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // System Back navigation for Pre-VPN modal & Today's summary detail view
+    BackHandler(enabled = showSummary && !state.showPreVpnDisclosure) {
+        showSummary = false
+    }
+    BackHandler(enabled = state.showPreVpnDisclosure) {
+        viewModel.dismissPreVpnDisclosure()
+    }
 
     LaunchedEffect(state.pendingUndo) {
         val undo = state.pendingUndo ?: return@LaunchedEffect
@@ -108,29 +117,31 @@ fun NullgateRootScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bgCanvas)
+            .background(colors.canvas)
     ) {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
-            containerColor = colors.bgCanvas,
+            containerColor = colors.canvas,
             snackbarHost = {
                 SnackbarHost(hostState = snackbarHostState) { data ->
                     Snackbar(
                         snackbarData = data,
-                        shape = NullgateRadii.BannerShape,
+                        shape = NullgateRadii.NoticeShape,
                         containerColor = colors.surfaceElevated,
                         contentColor = colors.textPrimary,
-                        actionColor = colors.vaultVioletInk
+                        actionColor = colors.emerald
                     )
                 }
             },
             bottomBar = {
-                NullgateBottomBar(
-                    selected = currentTab,
-                    onSelect = { currentTab = it }
-                )
+                if (!showSummary) {
+                    NullgateBottomBar(
+                        selected = currentTab,
+                        onSelect = { currentTab = it }
+                    )
+                }
             }
         ) { innerPadding ->
             Box(
@@ -138,74 +149,78 @@ fun NullgateRootScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when (currentTab) {
-                    NullgateDestination.GATE -> HomeScreen(
+                if (showSummary) {
+                    AnalyticsScreen(
                         state = state,
-                        onSelectOff = onDisarmVpn,
-                        onSelectArmed = onRequestArmVpn,
-                        onTogglePausePicker = { viewModel.togglePausePicker() },
-                        onPauseDurationSelected = onPauseVpn,
-                        onResumeNow = onResumeVpn,
-                        onDismissFirstRun = { viewModel.dismissFirstRunBanner() },
-                        onOpenNetworkSettings = onOpenNetworkSettings,
-                        onOpenBatterySettings = onOpenBatterySettings,
-                        onSwitchFallbackUpstream = { viewModel.switchToFallbackUpstream() },
-                        onNavigateToSettings = { currentTab = NullgateDestination.SETTINGS }
-                    )
-
-                    NullgateDestination.ACTIVITY -> ActivityScreen(
-                        state = state,
-                        onSearchChanged = { viewModel.setActivitySearch(it) },
-                        onFilterSelected = { viewModel.setActivityFilter(it) },
-                        onTogglePrivacyBlur = { viewModel.togglePrivacyBlur() },
-                        onToggleDomainOverride = { viewModel.toggleDomainOverride(it) }
-                    )
-
-                    NullgateDestination.RULES -> RulesScreen(
-                        state = state,
-                        onToggleFilterList = { viewModel.toggleFilterList(it) },
-                        onApplyPreset = { viewModel.applyStarterProfile(it) },
-                        onSyncNow = { viewModel.triggerFilterSync() },
-                        onAddCustomRule = { d, a, w -> viewModel.addCustomRule(d, a, w) },
-                        onRemoveCustomRule = { viewModel.removeCustomRule(it) },
-                        onAddCustomList = { n, u -> viewModel.addCustomFilterList(n, u) },
-                        onToggleAppBypass = { viewModel.toggleAppBypass(it) },
-                        onDomainTestInputChanged = { viewModel.setDomainTestInput(it) },
-                        onRunDomainTest = { viewModel.testDomainLookup() }
-                    )
-
-                    NullgateDestination.INSIGHTS -> AnalyticsScreen(
-                        state = state,
-                        onTogglePrivacyBlur = { viewModel.togglePrivacyBlur() },
+                        onBack = { showSummary = false },
                         onCopyRedactedSummary = {
-                            onCopyText("redacted summary", viewModel.buildRedactedInsightsSummary())
+                            onCopyText("today's summary", viewModel.buildRedactedInsightsSummary())
                         }
                     )
+                } else {
+                    when (currentTab) {
+                        NullgateDestination.HOME -> HomeScreen(
+                            state = state,
+                            onSelectOff = onDisarmVpn,
+                            onSelectArmed = onRequestArmVpn,
+                            onPauseDurationSelected = onPauseVpn,
+                            onResumeNow = onResumeVpn,
+                            onDismissFirstRun = { viewModel.dismissFirstRunBanner() },
+                            onOpenNetworkSettings = onOpenNetworkSettings,
+                            onOpenBatterySettings = onOpenBatterySettings,
+                            onSwitchFallbackUpstream = { viewModel.switchToFallbackUpstream() },
+                            onOpenSummary = { showSummary = true }
+                        )
 
-                    NullgateDestination.SETTINGS -> SettingsScreen(
-                        state = state,
-                        onSelectUpstreamPreset = { viewModel.selectUpstreamPreset(it) },
-                        onSelectBlockMode = { viewModel.selectBlockMode(it) },
-                        onBlockTtlChanged = { viewModel.setBlockTtlSec(it) },
-                        onToggleFastRejectDot853 = { viewModel.setFastRejectDot853(it) },
-                        onToggleCacheEnabled = { viewModel.setCacheEnabled(it) },
-                        onCacheMinTtlChanged = { viewModel.setCacheMinTtl(it) },
-                        onCacheMaxTtlChanged = { viewModel.setCacheMaxTtl(it) },
-                        onCacheNegativeTtlChanged = { viewModel.setCacheNegativeTtl(it) },
-                        onCacheServeStaleChanged = { viewModel.setCacheServeStale(it) },
-                        onFlushCache = onFlushCache,
-                        onSelectThemeMode = { viewModel.setThemeMode(it) },
-                        onToggleStartOnBoot = { viewModel.setStartOnBoot(it) },
-                        onExportConfig = {
-                            onCopyText("Nullgate JSON config", viewModel.exportConfigJson())
-                        },
-                        onImportConfigSample = {
-                            viewModel.importConfigJson(viewModel.exportConfigJson())
-                        },
-                        onCopyDiagnostics = {
-                            onCopyText("redacted diagnostics", viewModel.buildRedactedDiagnostics())
-                        }
-                    )
+                        NullgateDestination.ACTIVITY -> ActivityScreen(
+                            state = state,
+                            onSearchChanged = { viewModel.setActivitySearch(it) },
+                            onFilterSelected = { viewModel.setActivityFilter(it) },
+                            onTogglePrivacyBlur = { viewModel.togglePrivacyBlur() },
+                            onToggleDomainOverride = { viewModel.toggleDomainOverride(it) }
+                        )
+
+                        NullgateDestination.LISTS -> RulesScreen(
+                            state = state,
+                            onToggleFilterList = { viewModel.toggleFilterList(it) },
+                            onApplyPreset = { viewModel.applyStarterProfile(it) },
+                            onSyncNow = { viewModel.triggerFilterSync() },
+                            onAddCustomRule = { d, a, w -> viewModel.addCustomRule(d, a, w) },
+                            onRemoveCustomRule = { viewModel.removeCustomRule(it) },
+                            onAddCustomList = { n, u -> viewModel.addCustomFilterList(n, u) }
+                        )
+
+                        NullgateDestination.SETTINGS -> SettingsScreen(
+                            state = state,
+                            onSelectUpstreamPreset = { viewModel.selectUpstreamPreset(it) },
+                            onUpdateCustomUpstream = { proto, addr, sni, dohUrl ->
+                                viewModel.updateCustomUpstream(proto, addr, sni, dohUrl)
+                            },
+                            onSelectBlockMode = { viewModel.selectBlockMode(it) },
+                            onBlockTtlChanged = { viewModel.setBlockTtlSec(it) },
+                            onToggleFastRejectDot853 = { viewModel.setFastRejectDot853(it) },
+                            onToggleCacheEnabled = { viewModel.setCacheEnabled(it) },
+                            onCacheMinTtlChanged = { viewModel.setCacheMinTtl(it) },
+                            onCacheMaxTtlChanged = { viewModel.setCacheMaxTtl(it) },
+                            onCacheNegativeTtlChanged = { viewModel.setCacheNegativeTtl(it) },
+                            onCacheServeStaleChanged = { viewModel.setCacheServeStale(it) },
+                            onFlushCache = onFlushCache,
+                            onSelectThemeMode = { viewModel.setThemeMode(it) },
+                            onToggleStartOnBoot = { viewModel.setStartOnBoot(it) },
+                            onToggleAppBypass = { viewModel.toggleAppBypass(it) },
+                            onDomainTestInputChanged = { viewModel.setDomainTestInput(it) },
+                            onRunDomainTest = { viewModel.testDomainLookup() },
+                            onExportConfig = {
+                                onCopyText("Nullgate JSON config", viewModel.exportConfigJson())
+                            },
+                            onImportConfig = { rawJson ->
+                                viewModel.importConfigJson(rawJson)
+                            },
+                            onCopyDiagnostics = {
+                                onCopyText("redacted diagnostics", viewModel.buildRedactedDiagnostics())
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -216,7 +231,7 @@ fun NullgateRootScreen(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.62f))
                     .clickable { viewModel.dismissPreVpnDisclosure() }
-                    .padding(16.dp),
+                    .padding(20.dp),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 PreVpnDisclosureCard(
@@ -229,9 +244,8 @@ fun NullgateRootScreen(
 }
 
 /**
- * Android 16 Material 3 Expressive × Proton VPN v6 Bottom Navigation Bar:
- * Clean `#1C1B24` / `#FFFFFF` bar, `1.dp` top hairline, soft Vault Violet `#6D4AFF @ 18%`
- * active pill behind the icon, crisp `#9A82FF` / `#6D4AFF` active tint.
+ * 4 Calm Tabs on canvas (#121218 / #FAFAFC) with a whisper-thin 0.5dp top hairline
+ * and understated active contrast (zero loud background boxes).
  */
 @Composable
 private fun NullgateBottomBar(
@@ -243,15 +257,15 @@ private fun NullgateBottomBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.surface)
+            .background(colors.canvas)
             .navigationBarsPadding()
     ) {
-        HorizontalDivider(color = colors.hairline, thickness = 1.dp)
+        CalmHairline()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
-                .padding(horizontal = 6.dp),
+                .height(64.dp)
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -261,35 +275,26 @@ private fun NullgateBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics { this.selected = isSelected }
                         .clickable(role = Role.Tab) { onSelect(dest) }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) colors.vaultVioletSoft
-                                else Color.Transparent
-                            )
-                            .padding(horizontal = 18.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when (dest) {
-                            NullgateDestination.GATE -> GateNavIcon(active = isSelected)
-                            NullgateDestination.ACTIVITY -> ActivityNavIcon(active = isSelected)
-                            NullgateDestination.RULES -> RulesNavIcon(active = isSelected)
-                            NullgateDestination.INSIGHTS -> InsightsNavIcon(active = isSelected)
-                            NullgateDestination.SETTINGS -> SettingsNavIcon(active = isSelected)
-                        }
+                    when (dest) {
+                        NullgateDestination.HOME -> HomeNavIcon(active = isSelected)
+                        NullgateDestination.ACTIVITY -> ActivityNavIcon(active = isSelected)
+                        NullgateDestination.LISTS -> ListsNavIcon(active = isSelected)
+                        NullgateDestination.SETTINGS -> SettingsNavIcon(active = isSelected)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Text(
                         text = dest.label,
-                        style = NullgateTextStyles.Pill,
-                        color = if (isSelected) colors.vaultVioletInk else colors.textMuted,
+                        style = NullgateTextStyles.NavLabel.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = if (isSelected) colors.textPrimary else colors.textMuted,
                         maxLines = 1
                     )
                 }

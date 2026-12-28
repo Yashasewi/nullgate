@@ -1,6 +1,7 @@
 package dev.nullgate.app.ui.components
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,18 +9,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,95 +28,70 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.nullgate.app.state.GateStatus
+import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
- * Flat Swiss privacy-vault card (`RoundedCornerShape(18.dp)`, flat surface fill,
- * crisp `1.dp` hairline border, ZERO 3D shadow lips).
+ * Whisper-thin `0.5.dp` horizontal hairline divider for open-canvas layouts.
  */
 @Composable
-fun VaultCard(
-    modifier: Modifier = Modifier,
-    containerColor: Color? = null,
-    borderColor: Color? = null,
-    borderWidth: Dp = 1.dp,
-    cornerRadius: Dp = 18.dp,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val colors = NullgateTheme.colors
-    val face = containerColor ?: colors.surfaceCard
-    val border = borderColor ?: colors.hairline
-    val shape = RoundedCornerShape(cornerRadius)
-
-    val clickableMod = if (onClick != null) {
-        Modifier.clickable(onClick = onClick)
-    } else {
-        Modifier
-    }
-
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(face)
-            .border(borderWidth, border, shape)
-            .then(clickableMod)
-            .padding(contentPadding),
-        content = content
+fun CalmHairline(modifier: Modifier = Modifier) {
+    HorizontalDivider(
+        modifier = modifier.fillMaxWidth(),
+        thickness = 0.5.dp,
+        color = NullgateTheme.colors.divider
     )
 }
 
 /**
- * Clean flat Material 3 Expressive / Proton VPN v6 pill or rounded CTA button.
- * Smooth press feedback + subtle haptic detent, ZERO 3D keycap lip, clean Title Case text.
+ * Calm tactile pill button with >= 48dp touch height, subtle haptic detent, and press fade.
  */
 @Composable
-fun VaultButton(
+fun CalmPillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    containerColor: Color? = null,
+    containerColor: Color = NullgateTheme.colors.surfaceSubtle,
     borderColor: Color? = null,
-    contentColor: Color? = null,
-    cornerRadius: Dp = 14.dp,
-    height: Dp = 46.dp,
-    horizontalPadding: Dp = 14.dp,
+    contentColor: Color = NullgateTheme.colors.textPrimary,
+    height: Dp = 48.dp,
+    horizontalPadding: Dp = 24.dp,
     textStyle: TextStyle = NullgateTextStyles.Button,
-    leadingContent: (@Composable RowScope.() -> Unit)? = null
+    contentDescription: String? = null
 ) {
-    val colors = NullgateTheme.colors
-    val face = containerColor ?: colors.vaultViolet
-    val textColor = contentColor ?: if (containerColor == null) colors.onVaultViolet else colors.textPrimary
-    val shape = RoundedCornerShape(cornerRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .height(height)
-            .alpha(if (pressed) 0.84f else 1f)
-            .clip(shape)
-            .background(face)
+            .alpha(if (pressed) 0.82f else 1f)
+            .clip(CircleShape)
+            .background(containerColor)
             .then(
-                if (borderColor != null) Modifier.border(1.dp, borderColor, shape)
+                if (borderColor != null) Modifier.border(1.dp, borderColor, CircleShape)
                 else Modifier
+            )
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -126,22 +101,67 @@ fun VaultButton(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 }
-            ),
+            )
+            .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = horizontalPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            if (leadingContent != null) {
-                leadingContent()
-            }
-            if (text.isNotEmpty()) {
+        Text(
+            text = text,
+            style = textStyle,
+            color = contentColor,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Clean minimal segmented pill control supporting nullable selection (`selected: T?`)
+ * and complete TalkBack `selected` semantics with >= 48dp vertical touch target.
+ */
+@Composable
+fun <T> CalmSegmentedControl(
+    options: List<T>,
+    selected: T?,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = NullgateTheme.colors
+    val activeFill = if (colors.isDark) colors.surfaceElevated else Color.White
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(NullgateRadii.SegmentShape)
+            .background(colors.surfaceSubtle)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEach { option ->
+            val isSelected = selected != null && option == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isSelected) activeFill else Color.Transparent)
+                    .then(
+                        if (isSelected && !colors.isDark) {
+                            Modifier.border(0.5.dp, colors.divider, RoundedCornerShape(9.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .semantics { this.selected = isSelected }
+                    .clickable(role = Role.Tab) { onSelect(option) },
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    text = text,
-                    style = textStyle,
-                    color = textColor,
+                    text = labelFor(option),
+                    style = NullgateTextStyles.ButtonSmall.copy(
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (isSelected) colors.textPrimary else colors.textSecondary,
                     maxLines = 1
                 )
             }
@@ -150,288 +170,95 @@ fun VaultButton(
 }
 
 /**
- * Sleek `6.dp`–`8.dp` hairline-precision flat linear meter (zero cartoon gloss).
+ * Sleek pure-Compose 44x26dp capsule switch that complements typography rather than hijacking focus.
+ * Pass `onCheckedChange = null` when embedded inside a full-row `Modifier.toggleable(...)` so
+ * TalkBack announces the entire row + switch as a single accessible unit.
  */
 @Composable
-fun VaultLinearMeter(
-    progress: Float,
-    fillColor: Color,
-    modifier: Modifier = Modifier,
-    endColor: Color? = null,
-    height: Dp = 6.dp,
-    trackColor: Color? = null
+fun CalmSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val clamped = progress.coerceIn(0.03f, 1f)
-    val track = trackColor ?: colors.surfaceElevated
-    val brush = Brush.horizontalGradient(listOf(fillColor, endColor ?: fillColor))
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 21.dp else 4.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "CalmSwitchThumb"
+    )
+    val thumbSize = if (checked) 20.dp else 18.dp
+    val trackFill = if (checked) colors.emerald else colors.surfaceSubtle
+    val thumbColor = when {
+        checked && colors.isDark -> colors.canvas
+        checked -> Color.White
+        else -> colors.controlOutline
+    }
+
+    val interactiveMod = if (onCheckedChange != null) {
+        Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+    } else {
+        Modifier
+    }
 
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(CircleShape)
-            .background(track)
+        modifier = modifier.then(interactiveMod),
+        contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(clamped)
-                .fillMaxHeight()
+                .size(width = 44.dp, height = 26.dp)
                 .clip(CircleShape)
-                .background(brush)
-        )
-    }
-}
-
-/**
- * Precision 3-segment stacked linear meter (Blocked · Cached · Forwarded) for NetShield-style card.
- */
-@Composable
-fun VaultStackedMeter(
-    firstFraction: Float,
-    secondFraction: Float,
-    firstColor: Color,
-    secondColor: Color,
-    remainderColor: Color,
-    modifier: Modifier = Modifier,
-    height: Dp = 6.dp
-) {
-    val f1 = firstFraction.coerceIn(0f, 1f)
-    val f2 = secondFraction.coerceIn(0f, (1f - f1).coerceAtLeast(0f))
-    val f3 = (1f - f1 - f2).coerceAtLeast(0f)
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(CircleShape)
-            .background(remainderColor),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        if (f1 > 0.005f) {
+                .background(trackFill)
+                .then(
+                    if (!checked) Modifier.border(1.5.dp, colors.controlOutline, CircleShape)
+                    else Modifier
+                ),
+            contentAlignment = Alignment.CenterStart
+        ) {
             Box(
                 modifier = Modifier
-                    .weight(f1)
-                    .fillMaxHeight()
-                    .background(firstColor)
-            )
-        }
-        if (f2 > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .weight(f2)
-                    .fillMaxHeight()
-                    .background(secondColor)
-            )
-        }
-        if (f3 > 0.005f) {
-            Box(
-                modifier = Modifier
-                    .weight(f3)
-                    .fillMaxHeight()
-                    .background(remainderColor)
+                    .offset(x = thumbOffset)
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(thumbColor)
             )
         }
     }
 }
 
-enum class ShieldState {
-    PROTECTED,
-    PAUSED,
-    CONFLICT,
-    UNPROTECTED
-}
-
-fun resolveShieldState(
-    gateStatus: GateStatus,
-    privateDnsConflict: Boolean,
-    upstreamDegraded: Boolean
-): ShieldState = when {
-    privateDnsConflict || upstreamDegraded -> ShieldState.CONFLICT
-    gateStatus == GateStatus.ARMED -> ShieldState.PROTECTED
-    gateStatus == GateStatus.PAUSED -> ShieldState.PAUSED
-    else -> ShieldState.UNPROTECTED
-}
-
 /**
- * Swiss Privacy-Vault Geometric Shield Emblem (pure Compose Canvas, zero face/eyes/mascot).
- * Renders a precision geometric shield with an internal Ø aperture portal inside a calm
- * concentric halo ring.
+ * Clean minimal circular radio button indicator with WCAG-verified `controlOutline`.
  */
 @Composable
-fun ShieldEmblem(
-    shieldState: ShieldState,
-    modifier: Modifier = Modifier,
-    size: Dp = 56.dp
+fun CalmRadioIndicator(
+    selected: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val accent = when (shieldState) {
-        ShieldState.PROTECTED -> colors.emeraldInk
-        ShieldState.PAUSED -> colors.amberInk
-        ShieldState.CONFLICT -> colors.amberInk
-        ShieldState.UNPROTECTED -> colors.crimsonInk
-    }
-    val glowFill = when (shieldState) {
-        ShieldState.PROTECTED -> colors.emeraldSoft
-        ShieldState.PAUSED -> colors.amberSoft
-        ShieldState.CONFLICT -> colors.amberSoft
-        ShieldState.UNPROTECTED -> colors.crimsonSoft
-    }
-    val shieldFill = if (colors.isDark) colors.surfaceCard else Color.White
-
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-
-        // Soft concentric Swiss instrument halo
-        drawCircle(
-            color = glowFill,
-            radius = w * 0.50f,
-            center = Offset(cx, cy)
-        )
-        drawCircle(
-            color = accent.copy(alpha = 0.28f),
-            radius = w * 0.49f,
-            center = Offset(cx, cy),
-            style = Stroke(width = 1.dp.toPx())
-        )
-
-        // Precision geometric Swiss shield path
-        val shield = Path().apply {
-            moveTo(cx, h * 0.16f)
-            lineTo(w * 0.77f, h * 0.27f)
-            lineTo(w * 0.75f, h * 0.53f)
-            cubicTo(
-                w * 0.73f, h * 0.71f,
-                w * 0.62f, h * 0.80f,
-                cx, h * 0.855f
-            )
-            cubicTo(
-                w * 0.38f, h * 0.80f,
-                w * 0.27f, h * 0.71f,
-                w * 0.25f, h * 0.53f
-            )
-            lineTo(w * 0.23f, h * 0.27f)
-            close()
-        }
-        drawPath(path = shield, color = shieldFill)
-        drawPath(
-            path = shield,
-            color = accent,
-            style = Stroke(width = w * 0.036f, join = StrokeJoin.Round)
-        )
-
-        // Inner emblem inside the shield
-        val sw = w * 0.040f
-        when (shieldState) {
-            ShieldState.PROTECTED -> {
-                // Crisp Nullgate Ø aperture portal
-                val r = w * 0.115f
-                val ec = Offset(cx, h * 0.505f)
-                drawCircle(
-                    color = accent,
-                    radius = r,
-                    center = ec,
-                    style = Stroke(width = sw)
-                )
-                drawLine(
-                    color = accent,
-                    start = Offset(ec.x - r * 0.92f, ec.y + r * 0.92f),
-                    end = Offset(ec.x + r * 0.92f, ec.y - r * 0.92f),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round
-                )
-            }
-
-            ShieldState.PAUSED -> {
-                // Clean architectural pause bars
-                val barH = h * 0.20f
-                val topY = h * 0.41f
-                drawLine(
-                    color = accent,
-                    start = Offset(cx - w * 0.065f, topY),
-                    end = Offset(cx - w * 0.065f, topY + barH),
-                    strokeWidth = sw * 1.15f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = accent,
-                    start = Offset(cx + w * 0.065f, topY),
-                    end = Offset(cx + w * 0.065f, topY + barH),
-                    strokeWidth = sw * 1.15f,
-                    cap = StrokeCap.Round
-                )
-            }
-
-            ShieldState.CONFLICT -> {
-                // Clean alert exclamation
-                drawLine(
-                    color = accent,
-                    start = Offset(cx, h * 0.37f),
-                    end = Offset(cx, h * 0.55f),
-                    strokeWidth = sw * 1.15f,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(
-                    color = accent,
-                    radius = sw * 0.65f,
-                    center = Offset(cx, h * 0.65f)
-                )
-            }
-
-            ShieldState.UNPROTECTED -> {
-                // Crisp diagonal slash through Ø indicating inactive gate
-                val r = w * 0.105f
-                val ec = Offset(cx, h * 0.505f)
-                drawCircle(
-                    color = accent.copy(alpha = 0.7f),
-                    radius = r,
-                    center = ec,
-                    style = Stroke(width = sw * 0.9f)
-                )
-                drawLine(
-                    color = accent,
-                    start = Offset(ec.x - r * 1.05f, ec.y - r * 1.05f),
-                    end = Offset(ec.x + r * 1.05f, ec.y + r * 1.05f),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round
-                )
-            }
-        }
-    }
-}
-
-/**
- * Full-bleed Proton VPN v6-style top atmospheric status mist (pure vertical gradient wash,
- * zero RenderEffect shaders, zero background overhead).
- */
-@Composable
-fun TopAtmosphericGlow(
-    shieldState: ShieldState,
-    modifier: Modifier = Modifier,
-    height: Dp = 270.dp
-) {
-    val colors = NullgateTheme.colors
-    val glowColor = when (shieldState) {
-        ShieldState.PROTECTED -> colors.emeraldGlow
-        ShieldState.PAUSED, ShieldState.CONFLICT -> colors.amberGlow
-        ShieldState.UNPROTECTED -> colors.crimsonGlow
-    }
-
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to glowColor,
-                        0.55f to glowColor.copy(alpha = glowColor.alpha * 0.38f),
-                        1.0f to Color.Transparent
-                    )
-                )
+            .size(20.dp)
+            .clip(CircleShape)
+            .border(
+                width = if (selected) 1.75.dp else 1.5.dp,
+                color = if (selected) colors.emerald else colors.controlOutline,
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(colors.emerald)
             )
-    )
+        }
+    }
 }

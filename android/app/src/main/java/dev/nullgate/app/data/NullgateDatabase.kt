@@ -45,9 +45,9 @@ abstract class NullgateDatabase : RoomDatabase() {
             FilterListEntity(
                 id = 0,
                 name = "OISD Big",
-                description = "Zero-breakage daily driver covering ads, trackers, and telemetry",
+                description = "Everyday ads and trackers without breaking sites",
                 url = "https://big.oisd.nl/domainswild2",
-                category = "Balanced",
+                category = "Standard",
                 enabled = true,
                 ruleCount = 248_910,
                 lastSyncedMs = 1_735_386_400_000L
@@ -55,7 +55,7 @@ abstract class NullgateDatabase : RoomDatabase() {
             FilterListEntity(
                 id = 1,
                 name = "HaGeZi Ultimate",
-                description = "Comprehensive multi-source tracker, ad, and telemetry shield",
+                description = "Stronger tracker and telemetry blocking",
                 url = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/ultimate.txt",
                 category = "Strict",
                 enabled = true,
@@ -64,8 +64,8 @@ abstract class NullgateDatabase : RoomDatabase() {
             ),
             FilterListEntity(
                 id = 2,
-                name = "StevenBlack Hosts",
-                description = "Classic unified hosts list for adware and malware domains",
+                name = "StevenBlack",
+                description = "Classic blocklist for adware and malware",
                 url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
                 category = "Core",
                 enabled = false,

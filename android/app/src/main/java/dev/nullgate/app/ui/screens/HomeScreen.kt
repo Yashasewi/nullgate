@@ -1,38 +1,39 @@
 package dev.nullgate.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
-import dev.nullgate.app.ui.components.GateHeroLockup
+import dev.nullgate.app.ui.components.CalmHairline
+import dev.nullgate.app.ui.components.CalmNoticeSurface
+import dev.nullgate.app.ui.components.CalmPillButton
+import dev.nullgate.app.ui.components.ForwardChevronIcon
+import dev.nullgate.app.ui.components.NoticeTone
 import dev.nullgate.app.ui.components.NullgateMark
-import dev.nullgate.app.ui.components.NullgateShieldCard
-import dev.nullgate.app.ui.components.TopAtmosphericGlow
-import dev.nullgate.app.ui.components.TrafficSparklineChart
-import dev.nullgate.app.ui.components.TrustBannerCard
-import dev.nullgate.app.ui.components.TrustTone
-import dev.nullgate.app.ui.components.VaultCard
-import dev.nullgate.app.ui.components.resolveShieldState
+import dev.nullgate.app.ui.components.ShieldPowerDial
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
@@ -41,253 +42,348 @@ fun HomeScreen(
     state: NullgateUiState,
     onSelectOff: () -> Unit,
     onSelectArmed: () -> Unit,
-    onTogglePausePicker: () -> Unit,
     onPauseDurationSelected: (Int) -> Unit,
     onResumeNow: () -> Unit,
     onDismissFirstRun: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onSwitchFallbackUpstream: () -> Unit,
-    onNavigateToSettings: () -> Unit,
+    onOpenSummary: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val shieldState = resolveShieldState(
-        gateStatus = state.gateStatus,
-        privateDnsConflict = state.privateDnsConflict,
-        upstreamDegraded = state.upstreamDegraded
-    )
+    val hasTrustAlert = state.privateDnsConflict || state.upstreamDegraded || state.batteryRestricted
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bgCanvas)
+            .background(colors.canvas)
     ) {
-        // Full-bleed Proton VPN v6-style top atmospheric status mist
-        TopAtmosphericGlow(
-            shieldState = shieldState,
-            height = 280.dp,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Minimal Swiss Top Bar
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        NullgateMark(gateStatus = state.gateStatus, size = 26.dp)
-                        Text(
-                            text = "Nullgate",
-                            style = NullgateTextStyles.ScreenTitle,
-                            color = colors.textPrimary
-                        )
-                    }
-
-                    // Quiet Swiss telemetry badge
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.surfaceCard.copy(alpha = 0.85f))
-                            .border(1.dp, colors.hairline, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (state.gateStatus) {
-                                        GateStatus.ARMED -> colors.emeraldInk
-                                        GateStatus.PAUSED -> colors.amberInk
-                                        GateStatus.OFF -> colors.textMuted
-                                    }
-                                )
-                        )
-                        Text(
-                            text = "%.1f MB · mmap".format(state.engineRssMb),
-                            style = NullgateTextStyles.Pill,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-            }
-
-            // Hero Status Lockup (floats directly over the atmospheric glow)
-            item {
-                GateHeroLockup(
-                    state = state,
-                    onSelectOff = onSelectOff,
-                    onSelectArmed = onSelectArmed,
-                    onTogglePausePicker = onTogglePausePicker,
-                    onPauseDurationSelected = onPauseDurationSelected
+            // Whisper-quiet Top Bar (Ø Nullgate alone)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                NullgateMark(size = 20.dp, tint = colors.textPrimary)
+                Text(
+                    text = "Nullgate",
+                    style = NullgateTextStyles.TopBarTitle,
+                    color = colors.textPrimary
                 )
             }
 
-            // Calm 1dp Hairline Trust Recovery Banners
-            if (state.gateStatus == GateStatus.PAUSED) {
-                item {
-                    val pauseTitle = if (state.pauseIndefinite) {
-                        "Gate paused · Until restart"
-                    } else {
-                        "Gate paused · Resumes in ${state.formattedPauseClock}"
+            Spacer(modifier = Modifier.weight(1.0f))
+
+            // Vast Centered Atmospheric Hero (ONE focal point, NO cards)
+            ShieldPowerDial(
+                gateStatus = state.gateStatus,
+                pauseClockLabel = state.formattedPauseClock,
+                pauseIndefinite = state.pauseIndefinite,
+                onTap = {
+                    when (state.gateStatus) {
+                        GateStatus.ARMED -> onSelectOff()
+                        GateStatus.PAUSED -> onResumeNow()
+                        GateStatus.OFF -> onSelectArmed()
                     }
-                    TrustBannerCard(
-                        title = pauseTitle,
-                        body = "DNS queries are bypassing local filtering temporarily. Protection resumes automatically when the timer ends.",
-                        tone = TrustTone.CAUTION,
-                        actionLabel = "Resume Now",
-                        onAction = onResumeNow
+                }
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            when (state.gateStatus) {
+                GateStatus.ARMED -> {
+                    Text(
+                        text = "Protected",
+                        style = NullgateTextStyles.DisplayStatus,
+                        color = colors.emerald,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Blocking ads and trackers",
+                        style = NullgateTextStyles.Body,
+                        color = colors.textSecondary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    // Honest 1-tap immediate 15-minute pause
+                    CalmPillButton(
+                        text = "Pause for 15 min",
+                        onClick = { onPauseDurationSelected(15) },
+                        containerColor = colors.surfaceSubtle,
+                        borderColor = colors.divider,
+                        contentColor = colors.textPrimary,
+                        height = 48.dp,
+                        horizontalPadding = 26.dp
+                    )
+                }
+
+                GateStatus.PAUSED -> {
+                    Text(
+                        text = "Paused",
+                        style = NullgateTextStyles.DisplayStatus,
+                        color = colors.amber,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (state.pauseIndefinite) {
+                            "Until your phone restarts"
+                        } else {
+                            "Resumes automatically"
+                        },
+                        style = NullgateTextStyles.Body,
+                        color = colors.textSecondary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    if (hasTrustAlert) {
+                        // Secondary tonal button when a system trust alert holds primary CTA focus
+                        CalmPillButton(
+                            text = "Resume protection",
+                            onClick = onResumeNow,
+                            containerColor = colors.surfaceSubtle,
+                            borderColor = colors.divider,
+                            contentColor = colors.textPrimary,
+                            height = 48.dp,
+                            horizontalPadding = 28.dp
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        QuietHomeTextAction(
+                            text = "Turn off",
+                            onClick = onSelectOff
+                        )
+                    } else {
+                        CalmPillButton(
+                            text = "Resume protection",
+                            onClick = onResumeNow,
+                            containerColor = colors.violet,
+                            contentColor = colors.onViolet,
+                            height = 52.dp,
+                            horizontalPadding = 30.dp
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Calm row of >= 48dp quick duration & power-off links
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            QuietHomeTextAction(
+                                text = "1 hour",
+                                onClick = { onPauseDurationSelected(60) }
+                            )
+                            QuietHomeTextAction(
+                                text = "Until restart",
+                                onClick = { onPauseDurationSelected(0) }
+                            )
+                            QuietHomeTextAction(
+                                text = "Turn off",
+                                onClick = onSelectOff
+                            )
+                        }
+                    }
+                }
+
+                GateStatus.OFF -> {
+                    Text(
+                        text = "Not protected",
+                        style = NullgateTextStyles.DisplayStatus,
+                        color = colors.coral,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Protection is turned off",
+                        style = NullgateTextStyles.Body,
+                        color = colors.textSecondary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    CalmPillButton(
+                        text = "Turn on protection",
+                        onClick = onSelectArmed,
+                        containerColor = if (hasTrustAlert) colors.surfaceSubtle else colors.violet,
+                        borderColor = if (hasTrustAlert) colors.divider else null,
+                        contentColor = if (hasTrustAlert) colors.textPrimary else colors.onViolet,
+                        height = if (hasTrustAlert) 48.dp else 52.dp,
+                        horizontalPadding = 30.dp
                     )
                 }
             }
 
-            if (state.privateDnsConflict) {
-                item {
-                    val spec = state.privateDnsSpecifier?.let { " ($it)" } ?: ""
-                    TrustBannerCard(
-                        title = "Private DNS conflict$spec",
-                        body = "Android's Private DNS sends queries directly over port 853, bypassing Nullgate. Set Private DNS to Off or Automatic.",
-                        tone = TrustTone.WARNING_GOLD,
-                        actionLabel = "Open Network Settings",
-                        onAction = onOpenNetworkSettings
-                    )
+            Spacer(modifier = Modifier.weight(0.75f))
+
+            if (hasTrustAlert) {
+                // Zero orphan hairline above bordered notice surface (no double-framing)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (state.privateDnsConflict) {
+                        val host = state.privateDnsSpecifier?.takeIf { it.isNotBlank() }
+                            ?: "A system Private DNS server"
+                        CalmNoticeSurface(
+                            title = "Android Private DNS is active",
+                            body = "$host is bypassing Nullgate. Switch it to Off or Automatic so blocking works.",
+                            tone = NoticeTone.AMBER,
+                            actionLabel = "Open network settings",
+                            primaryAction = true,
+                            onAction = onOpenNetworkSettings
+                        )
+                    }
+
+                    if (state.upstreamDegraded) {
+                        CalmNoticeSurface(
+                            title = "DNS provider unreachable",
+                            body = state.upstreamErrorMessage
+                                ?: "${state.config.activeProviderName()} is not responding. Cached answers still work on your device.",
+                            tone = NoticeTone.CORAL,
+                            actionLabel = "Switch DNS provider",
+                            primaryAction = !state.privateDnsConflict,
+                            onAction = onSwitchFallbackUpstream
+                        )
+                    }
+
+                    if (state.batteryRestricted) {
+                        CalmNoticeSurface(
+                            title = "Background battery limit",
+                            body = "Android may pause Nullgate in the background. Allow unrestricted battery use to stay protected.",
+                            tone = NoticeTone.AMBER,
+                            actionLabel = "Open battery settings",
+                            primaryAction = !state.privateDnsConflict && !state.upstreamDegraded,
+                            onAction = onOpenBatterySettings
+                        )
+                    }
                 }
-            }
 
-            if (state.upstreamDegraded) {
-                item {
-                    TrustBannerCard(
-                        title = "Upstream degraded · Retrying",
-                        body = state.upstreamErrorMessage
-                            ?: "${state.config.activeUpstreamSummary()} failed recent health checks. Cached entries continue serving locally.",
-                        tone = TrustTone.DANGER,
-                        actionLabel = "Switch Preset",
-                        onAction = onSwitchFallbackUpstream
-                    )
-                }
-            }
+                Spacer(modifier = Modifier.height(24.dp))
+            } else if (!state.config.firstRunBannerDismissed && state.gateStatus == GateStatus.OFF) {
+                Spacer(modifier = Modifier.height(16.dp))
+                CalmNoticeSurface(
+                    title = "Private by design",
+                    body = "Filtering happens directly on your phone with no account, no remote VPN server, and no tracking.",
+                    tone = NoticeTone.NEUTRAL,
+                    onDismiss = onDismissFirstRun
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+            } else {
+                // Single 0.5dp horizontal hairline above the quiet two-number strip
+                CalmHairline()
+                Spacer(modifier = Modifier.height(24.dp))
 
-            if (state.batteryRestricted) {
-                item {
-                    TrustBannerCard(
-                        title = "Battery restriction active",
-                        body = "Android Doze may suspend the headless :vpn process in the background. Allow unrestricted execution for uninterrupted DNS.",
-                        tone = TrustTone.WARNING_GOLD,
-                        actionLabel = "Allow Unrestricted",
-                        onAction = onOpenBatterySettings
-                    )
-                }
-            }
-
-            if (!state.config.firstRunBannerDismissed && state.gateStatus == GateStatus.OFF) {
-                item {
-                    TrustBannerCard(
-                        title = "100% local · Zero telemetry · Runs on-device",
-                        body = "No account, no remote VPN server, no tracking. Tap Protect Device above to start filtering DNS locally.",
-                        tone = TrustTone.ACTIVE,
-                        onDismiss = onDismissFirstRun
-                    )
-                }
-            }
-
-            // NetShield-Style 3-Column Protection Card
-            item {
-                NullgateShieldCard(state = state)
-            }
-
-            // Compact 2-Column Bento Row: Engine + Upstream
-            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    VaultCard(
+                    Column(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(14.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "ENGINE",
-                            style = NullgateTextStyles.Eyebrow,
-                            color = colors.textMuted
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = "%.1f ms".format(state.medianLatencyMs),
-                            style = NullgateTextStyles.MetricValue,
+                            text = "%,d".format(state.blockedQueries),
+                            style = NullgateTextStyles.StatNumber,
                             color = colors.textPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "%.1f MB · mmap".format(state.engineRssMb),
-                            style = NullgateTextStyles.CaptionTnum,
+                            text = "Blocked today",
+                            style = NullgateTextStyles.Caption,
                             color = colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    VaultCard(
+                    Column(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(14.dp),
-                        onClick = onNavigateToSettings
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "UPSTREAM",
-                            style = NullgateTextStyles.Eyebrow,
-                            color = colors.textMuted
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = state.config.activeUpstreamSummary(),
-                            style = NullgateTextStyles.SectionTitle,
+                            text = "%.0f%%".format(state.localHandledPct),
+                            style = NullgateTextStyles.StatNumber,
                             color = colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (state.upstreamDegraded) colors.crimsonInk else colors.emeraldInk)
-                            )
-                            Text(
-                                text = if (state.upstreamDegraded) "Degraded" else "Encrypted",
-                                style = NullgateTextStyles.Caption,
-                                color = colors.textSecondary,
-                                maxLines = 1
-                            )
-                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Answered locally",
+                            style = NullgateTextStyles.Caption,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-            }
 
-            // 24-Hour Stacked DNS Activity Card
-            item {
-                TrafficSparklineChart(points = state.hourly24h)
-            }
+                Spacer(modifier = Modifier.height(12.dp))
 
-            item { Spacer(modifier = Modifier.height(6.dp)) }
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clickable(role = Role.Button, onClick = onOpenSummary)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "View today's summary",
+                        style = NullgateTextStyles.ButtonSmall.copy(fontSize = 14.sp),
+                        color = colors.textSecondary
+                    )
+                    ForwardChevronIcon(tint = colors.textSecondary)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+            }
         }
+    }
+}
+
+@Composable
+private fun QuietHomeTextAction(
+    text: String,
+    onClick: () -> Unit
+) {
+    val colors = NullgateTheme.colors
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = NullgateTextStyles.ButtonSmall.copy(fontSize = 14.sp),
+            color = colors.textSecondary,
+            maxLines = 1
+        )
     }
 }

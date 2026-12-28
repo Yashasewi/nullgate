@@ -3,12 +3,13 @@ package dev.nullgate.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,84 +22,64 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
-enum class TrustTone {
-    NEUTRAL,
-    ACTIVE,
-    CAUTION,
-    WARNING_GOLD,
-    DANGER
+enum class NoticeTone {
+    AMBER,
+    CORAL,
+    NEUTRAL
 }
 
 /**
- * Calm Swiss privacy-vault non-happy-path Trust Recovery Card (`1.dp` hairline border,
- * soft tinted surface, flat pill recovery action, ZERO 3D shadow lip).
+ * Compact, calm alert notice surface used sparingly ONLY for real system warnings
+ * (e.g., Android Private DNS conflict, upstream outage, or battery restriction).
  */
 @Composable
-fun TrustBannerCard(
+fun CalmNoticeSurface(
     title: String,
     body: String,
-    tone: TrustTone,
+    tone: NoticeTone,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
+    primaryAction: Boolean = false,
     onAction: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null
 ) {
     val colors = NullgateTheme.colors
     val containerColor: Color
     val borderColor: Color
-    val accentInk: Color
-    val ctaContainer: Color
-    val ctaTextColor: Color
+    val accentColor: Color
 
     when (tone) {
-        TrustTone.NEUTRAL -> {
-            containerColor = colors.surfaceCard
-            borderColor = colors.hairline
-            accentInk = colors.textPrimary
-            ctaContainer = colors.surfaceElevated
-            ctaTextColor = colors.textPrimary
-        }
-        TrustTone.ACTIVE -> {
-            containerColor = colors.surfaceCard
-            borderColor = colors.emeraldInk.copy(alpha = 0.42f)
-            accentInk = colors.emeraldInk
-            ctaContainer = colors.vaultViolet
-            ctaTextColor = colors.onVaultViolet
-        }
-        TrustTone.CAUTION -> {
+        NoticeTone.AMBER -> {
             containerColor = colors.amberSoft
-            borderColor = colors.amber.copy(alpha = 0.45f)
-            accentInk = colors.amberInk
-            ctaContainer = colors.vaultViolet
-            ctaTextColor = colors.onVaultViolet
+            borderColor = colors.amber.copy(alpha = 0.30f)
+            accentColor = colors.amber
         }
-        TrustTone.WARNING_GOLD -> {
-            containerColor = colors.amberSoft
-            borderColor = colors.amber.copy(alpha = 0.45f)
-            accentInk = colors.amberInk
-            ctaContainer = colors.amber
-            ctaTextColor = colors.onAmber
+        NoticeTone.CORAL -> {
+            containerColor = colors.coralSoft
+            borderColor = colors.coral.copy(alpha = 0.30f)
+            accentColor = colors.coral
         }
-        TrustTone.DANGER -> {
-            containerColor = colors.crimsonSoft
-            borderColor = colors.crimson.copy(alpha = 0.45f)
-            accentInk = colors.crimsonInk
-            ctaContainer = colors.crimson
-            ctaTextColor = Color.White
+        NoticeTone.NEUTRAL -> {
+            containerColor = colors.surfaceSubtle
+            borderColor = colors.divider
+            accentColor = colors.textPrimary
         }
     }
 
-    VaultCard(
-        modifier = modifier.fillMaxWidth(),
-        containerColor = containerColor,
-        borderColor = borderColor,
-        cornerRadius = 16.dp,
-        contentPadding = PaddingValues(14.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(NullgateRadii.NoticeShape)
+            .background(containerColor)
+            .border(1.dp, borderColor, NullgateRadii.NoticeShape)
+            .padding(18.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -110,105 +91,68 @@ fun TrustBannerCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                if (tone == TrustTone.CAUTION || tone == TrustTone.WARNING_GOLD || tone == TrustTone.DANGER) {
+                if (tone == NoticeTone.AMBER || tone == NoticeTone.CORAL) {
                     WarningGlyphIcon(
-                        tint = accentInk,
-                        modifier = Modifier.padding(top = 1.dp)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 6.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(accentInk)
+                        tint = accentColor,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = title,
-                        style = NullgateTextStyles.BodyStrong,
+                        style = NullgateTextStyles.RowTitleStrong,
                         color = colors.textPrimary
                     )
                     Text(
                         text = body,
-                        style = NullgateTextStyles.Caption,
+                        style = NullgateTextStyles.BodySmall,
                         color = colors.textSecondary
                     )
                 }
             }
 
             if (onDismiss != null) {
-                Text(
-                    text = "Dismiss",
-                    style = NullgateTextStyles.Pill,
-                    color = colors.textMuted,
+                Box(
                     modifier = Modifier
-                        .clip(NullgateRadii.ChipShape)
-                        .clickable(onClick = onDismiss)
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                )
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clickable(role = Role.Button, onClick = onDismiss),
+                    contentAlignment = Alignment.TopEnd
+                ) {
+                    Text(
+                        text = "Dismiss",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.textMuted
+                    )
+                }
             }
         }
 
         if (actionLabel != null && onAction != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            VaultButton(
+            Spacer(modifier = Modifier.height(16.dp))
+            CalmPillButton(
                 text = actionLabel,
                 onClick = onAction,
-                containerColor = ctaContainer,
-                contentColor = ctaTextColor,
-                cornerRadius = 999.dp,
-                height = 38.dp,
-                textStyle = NullgateTextStyles.ButtonSmall,
-                modifier = Modifier.fillMaxWidth()
+                containerColor = if (primaryAction) {
+                    colors.violet
+                } else if (colors.isDark) {
+                    colors.surfaceSubtle
+                } else {
+                    Color.White
+                },
+                borderColor = if (primaryAction) null else borderColor,
+                contentColor = if (primaryAction) colors.onViolet else accentColor,
+                height = 48.dp,
+                horizontalPadding = 22.dp,
+                textStyle = if (primaryAction) NullgateTextStyles.Button else NullgateTextStyles.ButtonSmall,
+                modifier = if (primaryAction) Modifier.fillMaxWidth() else Modifier
             )
         }
-    }
-}
-
-@Composable
-fun SyncProgressBanner(
-    statusText: String,
-    progress: Float,
-    modifier: Modifier = Modifier
-) {
-    val colors = NullgateTheme.colors
-    VaultCard(
-        modifier = modifier.fillMaxWidth(),
-        containerColor = colors.vaultVioletSoft,
-        borderColor = colors.vaultViolet.copy(alpha = 0.45f),
-        cornerRadius = 16.dp,
-        contentPadding = PaddingValues(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = statusText,
-                style = NullgateTextStyles.CaptionTnum,
-                color = colors.textPrimary
-            )
-            Text(
-                text = "${(progress * 100).toInt()}%",
-                style = NullgateTextStyles.Pill,
-                color = colors.vaultVioletInk
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        VaultLinearMeter(
-            progress = progress,
-            fillColor = colors.vaultViolet,
-            endColor = colors.emeraldInk,
-            height = 6.dp
-        )
     }
 }
 
 /**
- * Calm Swiss Pre-VPN Permission Disclosure Card before invoking Android's VpnService.prepare().
+ * Calm plain-language Pre-VPN disclosure modal shown before Android's VpnService.prepare().
+ * Consumes clicks inside the card so tapping the dialog body never accidentally dismisses it.
  */
 @Composable
 fun PreVpnDisclosureCard(
@@ -217,101 +161,92 @@ fun PreVpnDisclosureCard(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    VaultCard(
-        modifier = modifier.fillMaxWidth(),
-        cornerRadius = 22.dp,
-        contentPadding = PaddingValues(20.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (colors.isDark) colors.surfaceElevated else Color.White)
+            .border(1.dp, colors.divider, RoundedCornerShape(22.dp))
+            .pointerInput(Unit) { detectTapGestures {} }
+            .padding(24.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ShieldEmblem(shieldState = ShieldState.PROTECTED, size = 48.dp)
-            Column {
-                Text(
-                    text = "BEFORE ANDROID ASKS FOR VPN ACCESS",
-                    style = NullgateTextStyles.Eyebrow,
-                    color = colors.emeraldInk
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Local on-device DNS gate",
-                    style = NullgateTextStyles.ScreenTitle,
-                    color = colors.textPrimary
-                )
-            }
-        }
+        Text(
+            text = "How Nullgate protects your phone",
+            style = NullgateTextStyles.TopBarTitle,
+            color = colors.textPrimary
+        )
 
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Android uses a local VPN slot to filter DNS on-device. Zero traffic leaves through any remote VPN server.",
-            style = NullgateTextStyles.Body,
+            text = "Android asks for VPN permission so Nullgate can filter DNS requests directly on your device. None of your traffic is sent to a remote VPN server.",
+            style = NullgateTextStyles.BodySmall,
             color = colors.textSecondary
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(18.dp))
+        CalmHairline()
+        Spacer(modifier = Modifier.height(16.dp))
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(colors.surfaceSubtle)
-                .border(1.dp, colors.hairline, RoundedCornerShape(14.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DisclosureBullet("DNS-only tunnel", "Only DNS queries touch Nullgate. App traffic stays in the kernel.")
-            DisclosureBullet("Zero telemetry", "Filter database is compiled & mmap'd locally on your phone.")
-            DisclosureBullet("Always reversible", "1-tap Pause or Disconnect anytime from Gate or Quick Settings.")
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DisclosurePoint(
+                title = "Only DNS requests are filtered",
+                detail = "Your regular browsing and app data stay untouched."
+            )
+            DisclosurePoint(
+                title = "Everything stays on your phone",
+                detail = "Filter lists run locally with no accounts or tracking."
+            )
+            DisclosurePoint(
+                title = "Pause or turn off anytime",
+                detail = "One tap from Home or Quick Settings."
+            )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            VaultButton(
-                text = "Not Now",
+            CalmPillButton(
+                text = "Not now",
                 onClick = onDismiss,
-                containerColor = colors.surfaceElevated,
-                borderColor = colors.hairline,
+                containerColor = colors.surfaceSubtle,
+                borderColor = colors.divider,
                 contentColor = colors.textSecondary,
-                cornerRadius = 999.dp,
-                height = 44.dp,
+                height = 48.dp,
                 modifier = Modifier.weight(1f)
             )
-            VaultButton(
-                text = "Protect Device",
+            CalmPillButton(
+                text = "Continue",
                 onClick = onConfirm,
-                containerColor = colors.vaultViolet,
-                contentColor = colors.onVaultViolet,
-                cornerRadius = 999.dp,
-                height = 44.dp,
-                modifier = Modifier.weight(1.45f)
+                containerColor = colors.violet,
+                contentColor = colors.onViolet,
+                height = 48.dp,
+                modifier = Modifier.weight(1.3f)
             )
         }
     }
 }
 
 @Composable
-private fun DisclosureBullet(title: String, detail: String) {
+private fun DisclosurePoint(title: String, detail: String) {
     val colors = NullgateTheme.colors
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
     ) {
         Box(
             modifier = Modifier
-                .padding(top = 6.dp)
+                .padding(top = 7.dp)
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(colors.emeraldInk)
+                .background(colors.emerald)
         )
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = NullgateTextStyles.BodyStrong,
+                style = NullgateTextStyles.RowTitleStrong,
                 color = colors.textPrimary
             )
             Text(
