@@ -15,6 +15,7 @@ import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.vpn.DomainLookupResultDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.PrivateDnsStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -445,7 +446,14 @@ class NullgateViewModel(
         refreshAppsJob?.cancel()
         refreshAppsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingApps = true) }
-            val loaded = runCatching { source.loadInstalledApps() }.getOrNull()
+            val loaded = try {
+                source.loadInstalledApps()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (!isActive) return@launch
             if (loaded != null) {
                 applyLoadedInstalledApps(loaded)
             } else {

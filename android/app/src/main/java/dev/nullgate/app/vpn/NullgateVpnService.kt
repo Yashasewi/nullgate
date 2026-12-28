@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
@@ -59,6 +60,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
     private val isRunning = AtomicBoolean(false)
     private val isPaused = AtomicBoolean(false)
     private val isUiBound = AtomicBoolean(false)
+    private val pendingStartCount = AtomicInteger(0)
     private val tunnelMutex = Mutex()
 
     @Volatile
@@ -89,31 +91,52 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        val isGateActiveOrPaused = isRunning.get() || isPaused.get()
+        val isGateActiveOrStarting = isRunning.get() || isPaused.get() || pendingStartCount.get() > 0
 
         when (action) {
             ACTION_START -> {
-                serviceScope.launch { startGate(resolveConfig(intent)) }
+                pendingStartCount.incrementAndGet()
+                serviceScope.launch {
+                    try {
+                        startGate(resolveConfig(intent))
+                    } finally {
+                        pendingStartCount.decrementAndGet()
+                    }
+                }
                 return START_STICKY
             }
             ACTION_STOP -> {
                 serviceScope.launch {
                     stopGate()
-                    stopSelf()
+                    stopSelf(startId)
                 }
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
                 val minutes = intent.getIntExtra(EXTRA_PAUSE_MINUTES, 15)
-                serviceScope.launch { pauseGate(minutes) }
+                pendingStartCount.incrementAndGet()
+                serviceScope.launch {
+                    try {
+                        pauseGate(minutes)
+                    } finally {
+                        pendingStartCount.decrementAndGet()
+                    }
+                }
                 return START_STICKY
             }
             ACTION_RESUME -> {
-                serviceScope.launch { resumeGate(resolveConfig(intent)) }
+                pendingStartCount.incrementAndGet()
+                serviceScope.launch {
+                    try {
+                        resumeGate(resolveConfig(intent))
+                    } finally {
+                        pendingStartCount.decrementAndGet()
+                    }
+                }
                 return START_STICKY
             }
             ACTION_RELOAD_DB -> {
-                if (!isGateActiveOrPaused) {
+                if (!isGateActiveOrStarting) {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
@@ -130,7 +153,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 return START_STICKY
             }
             ACTION_UPDATE_CONFIG -> {
-                if (!isGateActiveOrPaused) {
+                if (!isGateActiveOrStarting) {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
@@ -157,7 +180,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 return START_STICKY
             }
             ACTION_REBUILD_TUN -> {
-                if (!isGateActiveOrPaused) {
+                if (!isGateActiveOrStarting) {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
@@ -170,7 +193,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 return START_STICKY
             }
             ACTION_FLUSH_CACHE -> {
-                if (!isGateActiveOrPaused) {
+                if (!isGateActiveOrStarting) {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
@@ -187,7 +210,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             ACTION_SET_UI_ACTIVE -> {
                 val active = intent.getBooleanExtra(EXTRA_UI_ACTIVE, false)
                 isUiBound.set(active)
-                if (!isGateActiveOrPaused) {
+                if (!isGateActiveOrStarting) {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
@@ -195,7 +218,14 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             }
             else -> {
                 // System restart (Always-on VPN)
-                serviceScope.launch { startGate(resolveConfig(null)) }
+                pendingStartCount.incrementAndGet()
+                serviceScope.launch {
+                    try {
+                        startGate(resolveConfig(null))
+                    } finally {
+                        pendingStartCount.decrementAndGet()
+                    }
+                }
                 return START_STICKY
             }
         }
@@ -280,11 +310,6 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             return@withLock
         }
 
-        if (dtoJson != appliedEngineConfigJson) {
-            NativeBridge.updateConfig(handle, dtoJson)
-            appliedEngineConfigJson = dtoJson
-        }
-
         // Stop epoll loop and wait past upstream timeout (3s) so two loops never contend on one handle
         NativeBridge.stopVpnLoop(handle)
         val oldThread = vpnLoopThread
@@ -306,6 +331,10 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 return@withLock
             }
             engineHandle.set(handle)
+            appliedEngineConfigJson = dtoJson
+        } else if (dtoJson != appliedEngineConfigJson) {
+            // Apply engine config only after old loop stopped so we never wake TOKEN_CMD on shutdown
+            NativeBridge.updateConfig(handle, dtoJson)
             appliedEngineConfigJson = dtoJson
         }
 
@@ -668,8 +697,10 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         isPaused.set(false)
         if (handle != 0L) {
             NativeBridge.stopVpnLoop(handle)
+            val threadToJoin = vpnLoopThread
+            vpnLoopThread = null
             thread(name = "nullgate-destroy-cleanup", isDaemon = true) {
-                runCatching { vpnLoopThread?.join(2_000L) }
+                runCatching { threadToJoin?.join(2_000L) }
                 NativeBridge.destroyEngine(handle)
             }
         }

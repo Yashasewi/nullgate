@@ -119,8 +119,8 @@ class PackageManagerAppsSource(
 }
 
 /**
- * Bounded UI-only LRU cache for rasterized app icons (`96x96` max, ~64 entries ≈ < 2.4 MiB worst
- * case). Completely absent from the `:vpn` process.
+ * Bounded UI-only LRU cache for rasterized app icons (`144x144` max, ~64 entries).
+ * Completely absent from the `:vpn` process.
  */
 object AppIconCache {
     private val cache = LruCache<String, ImageBitmap>(64)
