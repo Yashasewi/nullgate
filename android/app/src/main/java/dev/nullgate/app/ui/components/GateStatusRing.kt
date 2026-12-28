@@ -17,7 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -28,15 +30,17 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
- * Centered 144.dp circular Shield Power Dial radiating a soft static radial wash behind it.
- * Exact 144.dp layout bounds so vertical spacing below the dial is mathematically crisp.
+ * Centered 144.dp circular Shield Power Dial with a tactile concentric power-ring arc + top stem
+ * cue (instantly recognizable on/off toggle) and soft static radial atmospheric wash behind it.
  * Zero RenderEffect blur shaders, zero infinite 60fps animations, zero bitmaps.
  */
 @Composable
@@ -68,12 +72,16 @@ fun ShieldPowerDial(
         GateStatus.PAUSED -> "Resume protection"
         GateStatus.OFF -> "Turn on protection"
     }
+    val statusStateDescription = when (gateStatus) {
+        GateStatus.ARMED -> "Protected"
+        GateStatus.PAUSED -> "Paused"
+        GateStatus.OFF -> "Off"
+    }
 
     Box(
         modifier = modifier
             .size(144.dp)
             .drawBehind {
-                // Radiate gentle static halo beyond the 144.dp dial without adding layout padding
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val glowRadius = size.minDimension * 1.28f
                 drawCircle(
@@ -93,11 +101,15 @@ fun ShieldPowerDial(
             }
             .alpha(if (pressed) 0.86f else 1f)
             .clip(CircleShape)
-            .semantics { contentDescription = accessibilityLabel }
+            .semantics {
+                role = Role.Switch
+                stateDescription = statusStateDescription
+                contentDescription = accessibilityLabel
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                role = Role.Button,
+                role = Role.Switch,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onTap()
@@ -118,7 +130,7 @@ fun ShieldPowerDial(
                 center = Offset(cx, cy)
             )
             drawCircle(
-                color = accent.copy(alpha = if (gateStatus == GateStatus.OFF) 0.22f else 0.30f),
+                color = accent.copy(alpha = if (gateStatus == GateStatus.OFF) 0.25f else 0.30f),
                 radius = outerR,
                 center = Offset(cx, cy),
                 style = Stroke(width = 1.dp.toPx())
@@ -130,33 +142,83 @@ fun ShieldPowerDial(
                 radius = innerR,
                 center = Offset(cx, cy)
             )
-            drawCircle(
-                color = if (gateStatus == GateStatus.OFF) {
-                    colors.divider
-                } else {
-                    accent.copy(alpha = 0.72f)
-                },
-                radius = innerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.5.dp.toPx())
-            )
 
-            // Inside emblem for Armed & Off (Paused renders live countdown text cleanly)
-            if (gateStatus != GateStatus.PAUSED) {
+            if (gateStatus == GateStatus.PAUSED) {
+                // Closed amber ring for Paused state
+                drawCircle(
+                    color = accent.copy(alpha = 0.78f),
+                    radius = innerR,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.75.dp.toPx())
+                )
+
+                // Indefinite pause draws a clean architectural pause glyph (||) instead of repeating "Paused"
+                if (pauseIndefinite) {
+                    val barW = 5.dp.toPx()
+                    val barH = 26.dp.toPx()
+                    val gap = 9.dp.toPx()
+                    val corner = CornerRadius(barW / 2f, barW / 2f)
+                    val topY = cy - barH / 2f
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(cx - gap / 2f - barW, topY),
+                        size = Size(barW, barH),
+                        cornerRadius = corner
+                    )
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(cx + gap / 2f, topY),
+                        size = Size(barW, barH),
+                        cornerRadius = corner
+                    )
+                }
+            } else {
+                // Sleek Dieter Rams power-ring arc with 12 o'clock power stem cue
+                val ringTint = if (gateStatus == GateStatus.ARMED) {
+                    accent.copy(alpha = 0.80f)
+                } else {
+                    colors.controlOutline
+                }
+                val ringStroke = 1.9.dp.toPx()
+                val arcTopLeft = Offset(cx - innerR, cy - innerR)
+                val arcSize = Size(innerR * 2f, innerR * 2f)
+
+                drawArc(
+                    color = ringTint,
+                    startAngle = -68f,
+                    sweepAngle = 316f,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = ringStroke, cap = StrokeCap.Round)
+                )
+
+                // Crisp 12 o'clock vertical power stem bridging the top gap
+                val stemHalf = 5.5.dp.toPx()
+                val stemCenterY = cy - innerR
+                drawLine(
+                    color = ringTint,
+                    start = Offset(cx, stemCenterY - stemHalf),
+                    end = Offset(cx, stemCenterY + stemHalf),
+                    strokeWidth = ringStroke,
+                    cap = StrokeCap.Round
+                )
+
+                // Geometric Ø shield emblem centered inside the power dial
                 val emblemTint = if (gateStatus == GateStatus.ARMED) {
                     colors.emerald
                 } else {
                     colors.textSecondary
                 }
-                val s = innerR * 0.92f
-                val shieldTop = cy - s * 0.56f
+                val s = innerR * 0.88f
+                val shieldTop = cy - s * 0.54f
                 val shieldBottom = cy + s * 0.58f
-                val shieldHalfW = s * 0.44f
+                val shieldHalfW = s * 0.43f
 
                 val shieldPath = Path().apply {
                     moveTo(cx, shieldTop)
                     lineTo(cx + shieldHalfW, shieldTop + s * 0.17f)
-                    lineTo(cx + shieldHalfW * 0.94f, cy + s * 0.06f)
+                    lineTo(cx + shieldHalfW * 0.94f, cy + s * 0.07f)
                     cubicTo(
                         cx + shieldHalfW * 0.86f, cy + s * 0.34f,
                         cx + shieldHalfW * 0.44f, cy + s * 0.48f,
@@ -165,7 +227,7 @@ fun ShieldPowerDial(
                     cubicTo(
                         cx - shieldHalfW * 0.44f, cy + s * 0.48f,
                         cx - shieldHalfW * 0.86f, cy + s * 0.34f,
-                        cx - shieldHalfW * 0.94f, cy + s * 0.06f
+                        cx - shieldHalfW * 0.94f, cy + s * 0.07f
                     )
                     lineTo(cx - shieldHalfW, shieldTop + s * 0.17f)
                     close()
@@ -177,9 +239,8 @@ fun ShieldPowerDial(
                     style = Stroke(width = sw, join = StrokeJoin.Round)
                 )
 
-                // Ø aperture emblem centered inside shield
-                val orbCenter = Offset(cx, cy + s * 0.02f)
-                val orbR = s * 0.175f
+                val orbCenter = Offset(cx, cy + s * 0.03f)
+                val orbR = s * 0.17f
                 drawCircle(
                     color = emblemTint,
                     radius = orbR,
@@ -188,22 +249,18 @@ fun ShieldPowerDial(
                 )
                 drawLine(
                     color = emblemTint,
-                    start = Offset(orbCenter.x - orbR * 0.96f, orbCenter.y + orbR * 0.96f),
-                    end = Offset(orbCenter.x + orbR * 0.96f, orbCenter.y - orbR * 0.96f),
+                    start = Offset(orbCenter.x - orbR * 0.95f, orbCenter.y + orbR * 0.95f),
+                    end = Offset(orbCenter.x + orbR * 0.95f, orbCenter.y - orbR * 0.95f),
                     strokeWidth = sw,
                     cap = StrokeCap.Round
                 )
             }
         }
 
-        if (gateStatus == GateStatus.PAUSED) {
+        if (gateStatus == GateStatus.PAUSED && !pauseIndefinite) {
             Text(
-                text = if (pauseIndefinite) "Paused" else pauseClockLabel,
-                style = if (pauseIndefinite) {
-                    NullgateTextStyles.TopBarTitle
-                } else {
-                    NullgateTextStyles.DialTimer
-                },
+                text = pauseClockLabel,
+                style = NullgateTextStyles.DialTimer,
                 color = colors.amber,
                 maxLines = 1
             )

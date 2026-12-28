@@ -113,7 +113,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.HOME,
-            assertionText = "Blocking ads and trackers"
+            assertionText = "Pause for 15 min"
         )
     }
 
@@ -129,7 +129,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.HOME,
-            assertionText = "View today's summary"
+            assertionText = "Answered locally"
         )
     }
 
@@ -148,7 +148,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.HOME,
-            assertionText = "Resumes automatically in 14:48"
+            assertionText = "Android Private DNS is active"
         )
     }
 
@@ -197,7 +197,7 @@ class ScreenshotCaptureTest {
             ),
             destination = NullgateDestination.HOME,
             showSummary = true,
-            assertionText = "Radio wakeups avoided today"
+            assertionText = "Blocked today"
         )
     }
 
@@ -213,7 +213,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.SETTINGS,
-            assertionText = "0.3.0-alpha"
+            assertionText = "Block response, cache timers, backup"
         )
     }
 }

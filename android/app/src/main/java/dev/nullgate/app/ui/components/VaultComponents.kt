@@ -1,5 +1,7 @@
 package dev.nullgate.app.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,15 +10,16 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,32 +32,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
-
-enum class ShieldState {
-    PROTECTED,
-    PAUSED,
-    CONFLICT,
-    UNPROTECTED
-}
-
-fun resolveShieldState(
-    gateStatus: GateStatus,
-    privateDnsConflict: Boolean,
-    upstreamDegraded: Boolean
-): ShieldState = when {
-    gateStatus == GateStatus.PAUSED -> ShieldState.PAUSED
-    privateDnsConflict || upstreamDegraded -> ShieldState.CONFLICT
-    gateStatus == GateStatus.ARMED -> ShieldState.PROTECTED
-    else -> ShieldState.UNPROTECTED
-}
 
 /**
  * Whisper-thin `0.5.dp` horizontal hairline divider for open-canvas layouts.
@@ -69,7 +56,7 @@ fun CalmHairline(modifier: Modifier = Modifier) {
 }
 
 /**
- * Calm tactile pill button with subtle haptic detent and press fade.
+ * Calm tactile pill button with >= 48dp touch height, subtle haptic detent, and press fade.
  */
 @Composable
 fun CalmPillButton(
@@ -79,9 +66,10 @@ fun CalmPillButton(
     containerColor: Color = NullgateTheme.colors.surfaceSubtle,
     borderColor: Color? = null,
     contentColor: Color = NullgateTheme.colors.textPrimary,
-    height: Dp = 44.dp,
-    horizontalPadding: Dp = 22.dp,
-    textStyle: TextStyle = NullgateTextStyles.Button
+    height: Dp = 48.dp,
+    horizontalPadding: Dp = 24.dp,
+    textStyle: TextStyle = NullgateTextStyles.Button,
+    contentDescription: String? = null
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -89,6 +77,7 @@ fun CalmPillButton(
 
     Box(
         modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .height(height)
             .alpha(if (pressed) 0.82f else 1f)
             .clip(CircleShape)
@@ -96,6 +85,13 @@ fun CalmPillButton(
             .then(
                 if (borderColor != null) Modifier.border(1.dp, borderColor, CircleShape)
                 else Modifier
+            )
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { this.contentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -119,12 +115,13 @@ fun CalmPillButton(
 }
 
 /**
- * Clean minimal 3-option segmented pill control (zero loud colors).
+ * Clean minimal segmented pill control supporting nullable selection (`selected: T?`)
+ * and complete TalkBack `selected` semantics with >= 48dp vertical touch target.
  */
 @Composable
 fun <T> CalmSegmentedControl(
     options: List<T>,
-    selected: T,
+    selected: T?,
     labelFor: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
@@ -141,11 +138,11 @@ fun <T> CalmSegmentedControl(
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         options.forEach { option ->
-            val isSelected = option == selected
+            val isSelected = selected != null && option == selected
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .height(42.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(if (isSelected) activeFill else Color.Transparent)
                     .then(
@@ -155,6 +152,7 @@ fun <T> CalmSegmentedControl(
                             Modifier
                         }
                     )
+                    .semantics { this.selected = isSelected }
                     .clickable(role = Role.Tab) { onSelect(option) },
                 contentAlignment = Alignment.Center
             ) {
@@ -172,32 +170,70 @@ fun <T> CalmSegmentedControl(
 }
 
 /**
- * Minimal calm toggle switch tuned to Protected Emerald when enabled.
+ * Sleek pure-Compose 44x26dp capsule switch that complements typography rather than hijacking focus.
+ * Pass `onCheckedChange = null` when embedded inside a full-row `Modifier.toggleable(...)` so
+ * TalkBack announces the entire row + switch as a single accessible unit.
  */
 @Composable
 fun CalmSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = if (colors.isDark) colors.canvas else Color.White,
-            checkedTrackColor = colors.emerald,
-            checkedBorderColor = Color.Transparent,
-            uncheckedThumbColor = colors.textMuted,
-            uncheckedTrackColor = colors.surfaceSubtle,
-            uncheckedBorderColor = colors.divider
-        )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 21.dp else 4.dp,
+        animationSpec = tween(durationMillis = 160),
+        label = "CalmSwitchThumb"
     )
+    val thumbSize = if (checked) 20.dp else 18.dp
+    val trackFill = if (checked) colors.emerald else colors.surfaceSubtle
+    val thumbColor = when {
+        checked && colors.isDark -> colors.canvas
+        checked -> Color.White
+        else -> colors.controlOutline
+    }
+
+    val interactiveMod = if (onCheckedChange != null) {
+        Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier.then(interactiveMod),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 44.dp, height = 26.dp)
+                .clip(CircleShape)
+                .background(trackFill)
+                .then(
+                    if (!checked) Modifier.border(1.5.dp, colors.controlOutline, CircleShape)
+                    else Modifier
+                ),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(thumbColor)
+            )
+        }
+    }
 }
 
 /**
- * Clean minimal circular radio button indicator.
+ * Clean minimal circular radio button indicator with WCAG-verified `controlOutline`.
  */
 @Composable
 fun CalmRadioIndicator(
@@ -210,8 +246,8 @@ fun CalmRadioIndicator(
             .size(20.dp)
             .clip(CircleShape)
             .border(
-                width = if (selected) 1.75.dp else 1.25.dp,
-                color = if (selected) colors.emerald else colors.divider,
+                width = if (selected) 1.75.dp else 1.5.dp,
+                color = if (selected) colors.emerald else colors.controlOutline,
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center

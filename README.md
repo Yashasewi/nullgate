@@ -1,6 +1,6 @@
 # Nullgate
 
-**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine and a Swiss privacy-vault Jetpack Compose UI (Material 3 Expressive).**
+**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine and a calm minimal Jetpack Compose UI (`v0.3.0-alpha`).**
 
 Nullgate filters ads, trackers, and telemetry locally on your Android device using a DNS-only `VpnService` — **zero cloud servers, zero telemetry, zero remote logs, and zero root required.**
 
@@ -9,15 +9,15 @@ Nullgate filters ads, trackers, and telemetry locally on your Android device usi
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/01-gate-dark.png" width="23%" alt="Gate Armed — Dark Mode" />
-  <img src="docs/screenshots/02-gate-light.png" width="23%" alt="Gate Armed — Light Mode" />
-  <img src="docs/screenshots/03-gate-paused-trust.png" width="23%" alt="Paused Countdown & Private DNS Recovery" />
-  <img src="docs/screenshots/04-activity-dark.png" width="23%" alt="Live DNS Activity & 1-Tap Override" />
+  <img src="docs/screenshots/01-gate-dark.png" width="23%" alt="Home Protected — Quiet Obsidian Dark" />
+  <img src="docs/screenshots/02-gate-light.png" width="23%" alt="Home Protected — Paper Mist Light" />
+  <img src="docs/screenshots/03-gate-paused-trust.png" width="23%" alt="Paused Countdown & Android Private DNS Recovery" />
+  <img src="docs/screenshots/04-activity-dark.png" width="23%" alt="Live Activity & 1-Tap Override" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/05-rules-dark.png" width="23%" alt="Filter Lists, .ngdb Stats & Rule Tester" />
-  <img src="docs/screenshots/06-insights-dark.png" width="23%" alt="Radio Wakeups Saved & Latency Insights" />
-  <img src="docs/screenshots/07-settings-dark.png" width="23%" alt="Encrypted DNS (DoH/DoT) & Cache Tuning" />
+  <img src="docs/screenshots/05-rules-dark.png" width="23%" alt="Lists & Protection Levels" />
+  <img src="docs/screenshots/06-insights-dark.png" width="23%" alt="Today's Summary & 24-Hour Activity" />
+  <img src="docs/screenshots/07-settings-dark.png" width="23%" alt="Settings, DNS Providers & Collapsible Advanced" />
 </p>
 
 ---
@@ -34,9 +34,9 @@ Nullgate splits the problem into two strictly isolated layers:
    - **Rotating connected UDP pool + positive/negative TTL cache:** Uses an 8-socket rotating connected pool (`8` `protect_fd()` calls instead of `2,000` per 2k queries), `CLOCK_BOOTTIME` Doze-safe TTLs, RFC 2308 negative `AAAA`/`HTTPS` caching, cryptographic `getrandom` TXIDs, and strict `(peer, sock, gen, txid, question)` anti-spoofing verification.
    - **Encrypted upstreams & Android polish:** Built-in DNS-over-HTTPS (RFC 8484) and DNS-over-TLS (RFC 7858) via `rustls` + `ring`, TCP/53 fallback, fast TCP/853 DoT `RST` so apps never hang, and `0x4000` (16 KiB) ELF page alignment for Android 15/16 devices.
 
-2. **Isolated Swiss Privacy-Vault UI (`android/`, Kotlin + Jetpack Compose + Material 3 Expressive):**
+2. **Isolated Calm Minimal UI (`android/`, Kotlin + Jetpack Compose, `v0.3.0-alpha`):**
    - Runs in a **separate OS process** from `:vpn` so closing the UI unloads 100% of UI memory while protection continues silently in the background.
-   - Built with pure Jetpack Compose vector geometry (zero Lottie, zero blur shaders, zero 60fps idle animations): deep Swiss ink-charcoal (`#16151E`/`#24232F`) & Swiss Alabaster (`#F5F4FA`/`#FFFFFF`) hairline cards, full-bleed emerald/amber top atmospheric status glow, NetShield-style 3-column protection strip, `Inter` typography with tabular numerals (`tnum`), 1-tap Allow/Block + Undo, ticking Pause countdown, and Private DNS conflict recovery.
+   - Built with pure Jetpack Compose Canvas vector geometry (zero Lottie, zero bitmaps, zero GPU blur shaders, zero 60fps idle animations): open Quiet Obsidian (`#121218`) & Paper Mist (`#FAFAFC`) canvases, whisper-thin `0.5.dp` hairlines, **DM Sans** typography with tabular numerals (`tnum`), WCAG AA verified contrast, 4 calm bottom tabs (`Home`, `Activity`, `Lists`, `Settings`) + 1-tap `Today's summary`, central 144 dp Shield Power Dial, immediate 1-tap `Pause for 15 min`, 1-tap `Allow` / `Block` + Undo, and plain-English Android Private DNS recovery.
 
 ---
 
@@ -74,13 +74,13 @@ nullgate/
 │       ├── vpn/                # Isolated :vpn NullgateVpnService, NativeBridge, Quick Settings Tile
 │       ├── data/               # Room WAL (25k ring + 30d rollups), DataStore, WorkManager sync
 │       ├── state/              # Reactive ViewModel, Pause countdown, Undo & Trust states
-│       └── ui/                 # Pure-Compose Swiss privacy-vault UI (Inter, M3 Expressive) & 5 tabs
+│       └── ui/                 # Pure-Compose calm minimal UI (DM Sans, 4 tabs + Today's summary)
 ├── scripts/build-native.sh     # One-command Android NDK cross-compile (16KB ELF aligned)
 └── docs/
     ├── BENCHMARKS.md           # Full benchmark tables, strace syscall audit & security tests
-    ├── DESIGN_SYSTEM.md        # Visual tokens & UX design system
+    ├── DESIGN_SYSTEM.md        # Calm minimal visual tokens, typography & accessibility spec
     ├── JNI_CONTRACT.md         # Exact Kotlin ↔ Rust JNI ABI specification
-    └── screenshots/            # High-res rendered UI & emulator screenshots
+    └── screenshots/            # High-res rendered UI screenshots
 ```
 
 ---
@@ -115,7 +115,7 @@ cd android
 
 - **Zero analytics SDKs, zero crash reporters, zero ad libraries.**
 - All DNS activity logs stay strictly on-device in a capped 25,000-row Room SQLite database with one-tap privacy blur and instant clear.
-- Upstream DNS connections go directly from your device to your chosen resolver (Cloudflare, Quad9, Mullvad, AdGuard, or any custom DoH/DoT/UDP endpoint).
+- Upstream DNS connections go directly from your device to your chosen resolver (Cloudflare, Quad9, AdGuard, or any custom DoH/DoT endpoint).
 
 ---
 

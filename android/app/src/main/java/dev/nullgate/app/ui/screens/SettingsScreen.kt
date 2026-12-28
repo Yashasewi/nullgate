@@ -4,16 +4,23 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,9 +29,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.BuildConfig
 import dev.nullgate.app.data.BlockMode
@@ -37,9 +52,12 @@ import dev.nullgate.app.ui.components.CalmRadioIndicator
 import dev.nullgate.app.ui.components.CalmSegmentedControl
 import dev.nullgate.app.ui.components.CalmSwitch
 import dev.nullgate.app.ui.components.DisclosureChevronIcon
+import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 import kotlin.math.abs
+
+private val TtlSteps = listOf(5, 15, 30, 60, 120, 300, 600, 1800, 3600)
 
 private data class SimpleDnsProvider(
     val preset: UpstreamPreset,
@@ -48,10 +66,38 @@ private data class SimpleDnsProvider(
     val matches: (UpstreamPreset) -> Boolean
 )
 
+private val CuratedDnsProviders = listOf(
+    SimpleDnsProvider(
+        preset = UpstreamPreset.CLOUDFLARE_DOH,
+        title = "Cloudflare",
+        subtitle = "Fastest everyday DNS",
+        matches = { it == UpstreamPreset.CLOUDFLARE_DOH || it == UpstreamPreset.CLOUDFLARE_DOT }
+    ),
+    SimpleDnsProvider(
+        preset = UpstreamPreset.QUAD9_DOH,
+        title = "Quad9",
+        subtitle = "Blocks known malware",
+        matches = { it == UpstreamPreset.QUAD9_DOH || it == UpstreamPreset.QUAD9_DOT }
+    ),
+    SimpleDnsProvider(
+        preset = UpstreamPreset.ADGUARD_DOH,
+        title = "AdGuard",
+        subtitle = "Ad and tracker filtering DNS",
+        matches = { it == UpstreamPreset.ADGUARD_DOH }
+    ),
+    SimpleDnsProvider(
+        preset = UpstreamPreset.CUSTOM,
+        title = "Custom",
+        subtitle = "Your own encrypted server",
+        matches = { it == UpstreamPreset.CUSTOM }
+    )
+)
+
 @Composable
 fun SettingsScreen(
     state: NullgateUiState,
     onSelectUpstreamPreset: (UpstreamPreset) -> Unit,
+    onUpdateCustomUpstream: (protocol: String, address: String, sni: String, dohUrl: String) -> Unit,
     onSelectBlockMode: (BlockMode) -> Unit,
     onBlockTtlChanged: (Int) -> Unit,
     onToggleFastRejectDot853: (Boolean) -> Unit,
@@ -63,57 +109,48 @@ fun SettingsScreen(
     onFlushCache: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleStartOnBoot: (Boolean) -> Unit,
+    onToggleAppBypass: (String) -> Unit,
+    onDomainTestInputChanged: (String) -> Unit,
+    onRunDomainTest: () -> Unit,
     onExportConfig: () -> Unit,
-    onImportConfigSample: () -> Unit,
+    onImportConfig: (String) -> Boolean,
     onCopyDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
     val config = state.config
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val appVersion = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
     }
 
+    var appsExpanded by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
-    val ttlSteps = listOf(5, 15, 30, 60, 120, 300, 600, 1800, 3600)
-
-    val providers = remember {
-        listOf(
-            SimpleDnsProvider(
-                preset = UpstreamPreset.CLOUDFLARE_DOH,
-                title = "Cloudflare",
-                subtitle = "Fastest everyday DNS",
-                matches = { it == UpstreamPreset.CLOUDFLARE_DOH || it == UpstreamPreset.CLOUDFLARE_DOT }
-            ),
-            SimpleDnsProvider(
-                preset = UpstreamPreset.QUAD9_DOH,
-                title = "Quad9",
-                subtitle = "Blocks known malware",
-                matches = { it == UpstreamPreset.QUAD9_DOH || it == UpstreamPreset.QUAD9_DOT }
-            ),
-            SimpleDnsProvider(
-                preset = UpstreamPreset.MULLVAD_DOH,
-                title = "Mullvad",
-                subtitle = "Zero-log Swedish DNS",
-                matches = { it == UpstreamPreset.MULLVAD_DOH }
-            ),
-            SimpleDnsProvider(
-                preset = UpstreamPreset.CUSTOM,
-                title = "Custom",
-                subtitle = "Your own encrypted server",
-                matches = { it == UpstreamPreset.CUSTOM || it == UpstreamPreset.ADGUARD_DOH }
-            )
+    var customServerInput by remember(config.customDohUrl, config.customAddress, config.customProtocol) {
+        mutableStateOf(
+            if (config.customProtocol == "doh" && config.customDohUrl.isNotBlank()) {
+                config.customDohUrl
+            } else {
+                config.customAddress
+            }
         )
     }
+    var customServerError by remember { mutableStateOf<String?>(null) }
+
+    var showImportForm by remember { mutableStateOf(false) }
+    var importJsonInput by remember { mutableStateOf("") }
+    var importError by remember { mutableStateOf<String?>(null) }
+
+    val bypassedCount = remember(state.installedApps) { state.installedApps.count { it.bypassed } }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 36.dp)
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 44.dp)
     ) {
         // Plain heading
         item {
@@ -124,7 +161,7 @@ fun SettingsScreen(
             )
         }
 
-        // Section: DNS provider (clean hairline-divided radio list of 4 simple rows)
+        // Section 1: DNS provider (4 accurate radio rows + working inline Custom form)
         item {
             Spacer(modifier = Modifier.height(26.dp))
             Text(
@@ -134,17 +171,20 @@ fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
 
-            providers.forEachIndexed { idx, provider ->
+            CuratedDnsProviders.forEachIndexed { idx, provider ->
                 if (idx > 0) {
                     CalmHairline()
                 }
-                val selected = provider.matches(config.upstreamPreset)
+                val isSelected = provider.matches(config.upstreamPreset)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.RadioButton) {
-                            onSelectUpstreamPreset(provider.preset)
-                        }
+                        .defaultMinSize(minHeight = 60.dp)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = { onSelectUpstreamPreset(provider.preset) }
+                        )
                         .padding(vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -166,12 +206,73 @@ fun SettingsScreen(
                             color = colors.textSecondary
                         )
                     }
-                    CalmRadioIndicator(selected = selected)
+                    CalmRadioIndicator(selected = isSelected)
+                }
+
+                if (provider.preset == UpstreamPreset.CUSTOM) {
+                    AnimatedVisibility(visible = config.upstreamPreset == UpstreamPreset.CUSTOM) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SettingsTextField(
+                                value = customServerInput,
+                                onValueChange = {
+                                    customServerInput = it
+                                    customServerError = null
+                                },
+                                placeholder = "https://dns.example/dns-query or host:853",
+                                description = "Custom DNS server address",
+                                imeAction = ImeAction.Done,
+                                onDone = { focusManager.clearFocus() }
+                            )
+
+                            customServerError?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = NullgateTextStyles.Caption,
+                                    color = colors.coral
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                CalmPillButton(
+                                    text = "Save",
+                                    onClick = {
+                                        val parsed = parseCustomDnsEndpoint(customServerInput)
+                                        if (parsed == null) {
+                                            customServerError = "Enter an https:// DoH URL or host:853 DoT address."
+                                        } else {
+                                            onUpdateCustomUpstream(
+                                                parsed.protocol,
+                                                parsed.address,
+                                                parsed.sni,
+                                                parsed.dohUrl
+                                            )
+                                            customServerError = null
+                                            focusManager.clearFocus()
+                                        }
+                                    },
+                                    containerColor = colors.surfaceElevated,
+                                    borderColor = colors.divider,
+                                    contentColor = colors.textPrimary,
+                                    height = 48.dp,
+                                    horizontalPadding = 22.dp,
+                                    textStyle = NullgateTextStyles.ButtonSmall
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Section: Appearance (clean 3-way segmented pill)
+        // Section 2: Appearance (System | Dark | Light)
         item {
             Spacer(modifier = Modifier.height(28.dp))
             Text(
@@ -188,7 +289,7 @@ fun SettingsScreen(
             )
         }
 
-        // Section: Protection (2 clean hairline toggle rows)
+        // Section 3: Protection (Device cache toggle + collapsed App exceptions disclosure)
         item {
             Spacer(modifier = Modifier.height(28.dp))
             Text(
@@ -204,24 +305,76 @@ fun SettingsScreen(
                 checked = config.cacheEnabled,
                 onCheckedChange = onToggleCacheEnabled
             )
-            CalmHairline()
-            SettingsToggleRow(
-                title = "Block port 853 bypass",
-                subtitle = "Stops apps bypassing Nullgate",
-                checked = config.fastRejectDot853,
-                onCheckedChange = onToggleFastRejectDot853
-            )
-        }
 
-        // Section: Advanced (collapsible disclosure row, collapsed by default)
-        item {
-            Spacer(modifier = Modifier.height(24.dp))
             CalmHairline()
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { advancedExpanded = !advancedExpanded }
+                    .defaultMinSize(minHeight = 60.dp)
+                    .semantics {
+                        stateDescription = if (appsExpanded) "Expanded" else "Collapsed"
+                    }
+                    .clickable(role = Role.Button) { appsExpanded = !appsExpanded }
+                    .padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "App exceptions",
+                        style = NullgateTextStyles.RowTitle,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "$bypassedCount bypassed",
+                        style = NullgateTextStyles.Caption,
+                        color = colors.textSecondary
+                    )
+                }
+                DisclosureChevronIcon(
+                    expanded = appsExpanded,
+                    tint = colors.textSecondary
+                )
+            }
+
+            AnimatedVisibility(visible = appsExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    state.installedApps.forEachIndexed { idx, app ->
+                        if (idx > 0) CalmHairline()
+                        SettingsToggleRow(
+                            title = app.label,
+                            subtitle = if (app.bypassed) "Bypasses Nullgate" else "Protected",
+                            checked = !app.bypassed,
+                            onCheckedChange = { onToggleAppBypass(app.packageName) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Section 4: Advanced (single-line collapsed subtitle; all power settings inside)
+        item {
+            Spacer(modifier = Modifier.height(20.dp))
+            CalmHairline()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 60.dp)
+                    .semantics {
+                        stateDescription = if (advancedExpanded) "Expanded" else "Collapsed"
+                    }
+                    .clickable(role = Role.Button) { advancedExpanded = !advancedExpanded }
                     .padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -238,9 +391,11 @@ fun SettingsScreen(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "Block response, cache timers, backup, version $appVersion",
+                        text = "Block response, cache timers, backup",
                         style = NullgateTextStyles.Caption,
-                        color = colors.textSecondary
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 DisclosureChevronIcon(
@@ -253,8 +408,17 @@ fun SettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp)
+                        .padding(top = 4.dp)
                 ) {
+                    SettingsToggleRow(
+                        title = "Prevent encrypted DNS bypass",
+                        subtitle = "Stops apps from skipping Nullgate",
+                        checked = config.fastRejectDot853,
+                        onCheckedChange = onToggleFastRejectDot853
+                    )
+
+                    CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
+
                     // Block response mode
                     Text(
                         text = "Block response",
@@ -281,18 +445,18 @@ fun SettingsScreen(
                         color = colors.textSecondary
                     )
 
-                    Spacer(modifier = Modifier.height(18.dp))
-                    val nearestIdx = ttlSteps.indices.minByOrNull {
-                        abs(ttlSteps[it] - config.blockTtlSec)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    val nearestIdx = TtlSteps.indices.minByOrNull {
+                        abs(TtlSteps[it] - config.blockTtlSec)
                     } ?: 4
                     AdvancedStepperRow(
                         label = "Block TTL",
                         valueText = "${config.blockTtlSec}s",
                         onDecrement = {
-                            onBlockTtlChanged(ttlSteps[(nearestIdx - 1).coerceAtLeast(0)])
+                            onBlockTtlChanged(TtlSteps[(nearestIdx - 1).coerceAtLeast(0)])
                         },
                         onIncrement = {
-                            onBlockTtlChanged(ttlSteps[(nearestIdx + 1).coerceAtMost(ttlSteps.lastIndex)])
+                            onBlockTtlChanged(TtlSteps[(nearestIdx + 1).coerceAtMost(TtlSteps.lastIndex)])
                         }
                     )
 
@@ -309,16 +473,19 @@ fun SettingsScreen(
                             style = NullgateTextStyles.SectionTitle,
                             color = colors.textSecondary
                         )
-                        Text(
-                            text = "Flush cache",
-                            style = NullgateTextStyles.ButtonSmall,
-                            color = colors.textPrimary,
+                        Box(
                             modifier = Modifier
-                                .clickable(onClick = onFlushCache)
-                                .padding(vertical = 4.dp)
-                        )
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(role = Role.Button, onClick = onFlushCache),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Text(
+                                text = "Flush cache",
+                                style = NullgateTextStyles.ButtonSmall,
+                                color = colors.textPrimary
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
 
                     AdvancedStepperRow(
                         label = "Min TTL",
@@ -356,7 +523,60 @@ fun SettingsScreen(
 
                     CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
 
-                    // Backup & diagnostics
+                    // Check a domain diagnostic tool (moved cleanly into Advanced)
+                    Text(
+                        text = "Check a domain",
+                        style = NullgateTextStyles.SectionTitle,
+                        color = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SettingsTextField(
+                            value = state.domainTestInput,
+                            onValueChange = onDomainTestInputChanged,
+                            placeholder = "ads.doubleclick.net",
+                            description = "Domain to check against filter lists",
+                            imeAction = ImeAction.Search,
+                            onDone = {
+                                focusManager.clearFocus()
+                                onRunDomainTest()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CalmPillButton(
+                            text = "Check",
+                            onClick = {
+                                focusManager.clearFocus()
+                                onRunDomainTest()
+                            },
+                            containerColor = colors.surfaceSubtle,
+                            borderColor = colors.divider,
+                            contentColor = colors.textPrimary,
+                            height = 48.dp,
+                            horizontalPadding = 18.dp,
+                            textStyle = NullgateTextStyles.ButtonSmall
+                        )
+                    }
+                    state.domainTestResult?.let { result ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = if (result.blocked) {
+                                "Blocked by ${result.listName}"
+                            } else {
+                                "Allowed via ${state.config.activeProviderName()}"
+                            },
+                            style = NullgateTextStyles.Caption,
+                            color = if (result.blocked) colors.coral else colors.emerald
+                        )
+                    }
+
+                    CalmHairline(modifier = Modifier.padding(vertical = 16.dp))
+
+                    // Backup & diagnostics (with real inline Import JSON input)
                     Text(
                         text = "Backup and diagnostics",
                         style = NullgateTextStyles.SectionTitle,
@@ -373,22 +593,75 @@ fun SettingsScreen(
                             containerColor = colors.surfaceSubtle,
                             borderColor = colors.divider,
                             contentColor = colors.textPrimary,
-                            height = 40.dp,
+                            height = 48.dp,
                             horizontalPadding = 14.dp,
                             textStyle = NullgateTextStyles.ButtonSmall,
                             modifier = Modifier.weight(1f)
                         )
                         CalmPillButton(
-                            text = "Import JSON",
-                            onClick = onImportConfigSample,
+                            text = if (showImportForm) "Close import" else "Import JSON",
+                            onClick = {
+                                showImportForm = !showImportForm
+                                importError = null
+                            },
                             containerColor = colors.surfaceSubtle,
                             borderColor = colors.divider,
                             contentColor = colors.textPrimary,
-                            height = 40.dp,
+                            height = 48.dp,
                             horizontalPadding = 14.dp,
                             textStyle = NullgateTextStyles.ButtonSmall,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    AnimatedVisibility(visible = showImportForm) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SettingsTextField(
+                                value = importJsonInput,
+                                onValueChange = {
+                                    importJsonInput = it
+                                    importError = null
+                                },
+                                placeholder = "Paste Nullgate JSON config",
+                                description = "Import config JSON",
+                                singleLine = false,
+                                minHeight = 88.dp
+                            )
+                            importError?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = NullgateTextStyles.Caption,
+                                    color = colors.coral
+                                )
+                            }
+                            CalmPillButton(
+                                text = "Apply import",
+                                onClick = {
+                                    val trimmed = importJsonInput.trim()
+                                    if (trimmed.isEmpty()) {
+                                        importError = "Paste a Nullgate JSON backup first."
+                                    } else if (onImportConfig(trimmed)) {
+                                        importJsonInput = ""
+                                        importError = null
+                                        showImportForm = false
+                                        focusManager.clearFocus()
+                                    } else {
+                                        importError = "That does not look like a valid Nullgate JSON config."
+                                    }
+                                },
+                                containerColor = colors.surfaceElevated,
+                                borderColor = colors.divider,
+                                contentColor = colors.textPrimary,
+                                height = 48.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textStyle = NullgateTextStyles.ButtonSmall
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -399,14 +672,14 @@ fun SettingsScreen(
                         containerColor = colors.surfaceSubtle,
                         borderColor = colors.divider,
                         contentColor = colors.textPrimary,
-                        height = 40.dp,
+                        height = 48.dp,
                         modifier = Modifier.fillMaxWidth(),
                         textStyle = NullgateTextStyles.ButtonSmall
                     )
 
-                    CalmHairline(modifier = Modifier.padding(vertical = 14.dp))
+                    CalmHairline(modifier = Modifier.padding(vertical = 16.dp))
 
-                    // Engine & Version readout
+                    // Engine & dynamic App version readout (single authoritative place)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -447,6 +720,46 @@ fun SettingsScreen(
     }
 }
 
+internal data class ParsedCustomDnsEndpoint(
+    val protocol: String,
+    val address: String,
+    val sni: String,
+    val dohUrl: String
+)
+
+internal fun parseCustomDnsEndpoint(rawInput: String): ParsedCustomDnsEndpoint? {
+    val trimmed = rawInput.trim()
+    if (trimmed.isEmpty()) return null
+    return if (trimmed.startsWith("https://", ignoreCase = true)) {
+        val afterScheme = trimmed.substring(8)
+        val authority = afterScheme.substringBefore('/').trim()
+        val host = authority.substringBefore(':').trim()
+        if (host.isEmpty() || !host.contains('.')) return null
+        val port = authority.substringAfter(':', "443").toIntOrNull()?.takeIf { it in 1..65535 } ?: 443
+        ParsedCustomDnsEndpoint(
+            protocol = "doh",
+            address = "$host:$port",
+            sni = host,
+            dohUrl = trimmed
+        )
+    } else {
+        val cleaned = trimmed.removePrefix("tls://").substringBefore('/').trim()
+        val host = cleaned.substringBefore(':').trim()
+        if (host.isEmpty() || !host.contains('.')) return null
+        val port = if (':' in cleaned) {
+            cleaned.substringAfter(':').toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        } else {
+            853
+        }
+        ParsedCustomDnsEndpoint(
+            protocol = "dot",
+            address = "$host:$port",
+            sni = host,
+            dohUrl = ""
+        )
+    }
+}
+
 @Composable
 private fun SettingsToggleRow(
     title: String,
@@ -458,6 +771,12 @@ private fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
             .padding(vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -465,7 +784,7 @@ private fun SettingsToggleRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 14.dp),
+                .padding(end = 16.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -481,7 +800,7 @@ private fun SettingsToggleRow(
         }
         CalmSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = null
         )
     }
 }
@@ -497,7 +816,7 @@ private fun AdvancedStepperRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -508,7 +827,7 @@ private fun AdvancedStepperRow(
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             CalmPillButton(
                 text = "−",
@@ -516,15 +835,16 @@ private fun AdvancedStepperRow(
                 containerColor = colors.surfaceSubtle,
                 borderColor = colors.divider,
                 contentColor = colors.textPrimary,
-                height = 32.dp,
+                height = 48.dp,
                 horizontalPadding = 0.dp,
-                modifier = Modifier.width(34.dp)
+                contentDescription = "Decrease $label",
+                modifier = Modifier.width(48.dp)
             )
             Text(
                 text = valueText,
                 style = NullgateTextStyles.CaptionTnum,
                 color = colors.textPrimary,
-                modifier = Modifier.width(48.dp),
+                modifier = Modifier.width(52.dp),
                 textAlign = TextAlign.Center
             )
             CalmPillButton(
@@ -533,10 +853,58 @@ private fun AdvancedStepperRow(
                 containerColor = colors.surfaceSubtle,
                 borderColor = colors.divider,
                 contentColor = colors.textPrimary,
-                height = 32.dp,
+                height = 48.dp,
                 horizontalPadding = 0.dp,
-                modifier = Modifier.width(34.dp)
+                contentDescription = "Increase $label",
+                modifier = Modifier.width(48.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun SettingsTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    description: String,
+    singleLine: Boolean = true,
+    minHeight: androidx.compose.ui.unit.Dp = 48.dp,
+    imeAction: ImeAction = ImeAction.Done,
+    onDone: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val colors = NullgateTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = minHeight)
+            .clip(NullgateRadii.FieldShape)
+            .background(colors.surfaceSubtle)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart
+    ) {
+        if (value.isEmpty()) {
+            Text(
+                text = placeholder,
+                style = NullgateTextStyles.BodySmall,
+                color = colors.textMuted
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            textStyle = NullgateTextStyles.BodySmall.copy(color = colors.textPrimary),
+            cursorBrush = SolidColor(colors.textPrimary),
+            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onDone = { onDone() },
+                onSearch = { onDone() }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = description }
+        )
     }
 }

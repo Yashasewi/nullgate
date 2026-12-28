@@ -20,14 +20,16 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.HourlyTrafficPoint
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
- * Quiet open-canvas 24-hour activity sparkline: thin minimal bars in Protected Emerald
- * and muted slate, with zero outer card border and simple 00:00 / 12:00 / Now labels.
+ * Quiet open-canvas 24-hour activity sparkline with unified app-wide color semantics:
+ * Blocked = Coral (`colors.coral`), Allowed = Muted Slate (`colors.chartMuted`).
  */
 @Composable
 fun TrafficSparklineChart(
@@ -53,23 +55,27 @@ fun TrafficSparklineChart(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SparklineLegendDot(colors.emerald, "Blocked")
+                SparklineLegendDot(colors.coral, "Blocked")
                 SparklineLegendDot(colors.chartMuted, "Allowed")
             }
         }
 
         Spacer(modifier = Modifier.height(18.dp))
 
+        val totalBlocked = points.sumOf { it.blocked }
+        val totalAllowed = points.sumOf { it.cached + it.allowed }
+        val chartSummary = "Last 24 hours activity chart: $totalBlocked blocked, $totalAllowed allowed across ${points.size} hours"
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(92.dp)
+                .semantics { contentDescription = chartSummary }
         ) {
             val w = size.width
             val h = size.height
             val baselineY = h - 1.dp.toPx()
 
-            // Whisper-thin bottom baseline
             drawLine(
                 color = colors.divider,
                 start = Offset(0f, baselineY),
@@ -111,7 +117,7 @@ fun TrafficSparklineChart(
                 if (blockedH > 1f) {
                     val segH = (blockedH - gapV).coerceAtLeast(2.dp.toPx())
                     drawRoundRect(
-                        color = colors.emerald,
+                        color = colors.coral,
                         topLeft = Offset(x, (cursorY - segH).coerceAtLeast(0f)),
                         size = Size(barW, segH),
                         cornerRadius = radius
@@ -152,7 +158,7 @@ private fun SparklineLegendDot(color: Color, label: String) {
         Text(
             text = label,
             style = NullgateTextStyles.Caption,
-            color = NullgateTheme.colors.textMuted
+            color = NullgateTheme.colors.textSecondary
         )
     }
 }

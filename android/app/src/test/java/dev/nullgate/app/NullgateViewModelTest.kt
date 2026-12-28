@@ -10,6 +10,8 @@ import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.state.QueryOutcome
+import dev.nullgate.app.state.RuleProfilePreset
+import dev.nullgate.app.ui.screens.parseCustomDnsEndpoint
 import dev.nullgate.app.vpn.AnalyticsSnapshotDto
 import dev.nullgate.app.vpn.CompileListEntryDto
 import dev.nullgate.app.vpn.CompileResultDto
@@ -232,5 +234,76 @@ class NullgateViewModelTest {
         assertEquals("Cloudflare", vm.uiState.value.config.activeProviderName())
         vm.selectUpstreamPreset(UpstreamPreset.QUAD9_DOH)
         assertEquals("Quad9", vm.uiState.value.config.activeProviderName())
+    }
+
+    @Test
+    fun wildcardCustomRuleCreation_andMonotonicPresets() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.addCustomRule("*.tracker.example.com", action = "deny", wildcard = false)
+
+        val added = vm.uiState.value.customRules.first()
+        assertEquals("tracker.example.com", added.domain)
+        assertEquals("deny", added.action)
+        assertTrue(added.wildcard)
+
+        // Exact rule preserves wildcard = false
+        vm.addCustomRule("exact.example.com", action = "allow", wildcard = false)
+        val exact = vm.uiState.value.customRules.first()
+        assertEquals("exact.example.com", exact.domain)
+        assertEquals("allow", exact.action)
+        assertFalse(exact.wildcard)
+
+        // Monotonic preset order: Light -> Standard -> Strict
+        assertEquals(
+            listOf("Light", "Standard", "Strict"),
+            RuleProfilePreset.entries.map { it.label }
+        )
+    }
+
+    @Test
+    fun customDnsUpstreamAutoDetection_andUpdate() {
+        val doh = parseCustomDnsEndpoint("https://dns.example.org/dns-query")
+        assertNotNull(doh)
+        assertEquals("doh", doh!!.protocol)
+        assertEquals("dns.example.org:443", doh.address)
+        assertEquals("dns.example.org", doh.sni)
+        assertEquals("https://dns.example.org/dns-query", doh.dohUrl)
+
+        val dot = parseCustomDnsEndpoint("dns.quad9.net:853")
+        assertNotNull(dot)
+        assertEquals("dot", dot!!.protocol)
+        assertEquals("dns.quad9.net:853", dot.address)
+        assertEquals("dns.quad9.net", dot.sni)
+        assertEquals("", dot.dohUrl)
+
+        val dotDefaultPort = parseCustomDnsEndpoint("one.one.one.one")
+        assertNotNull(dotDefaultPort)
+        assertEquals("one.one.one.one:853", dotDefaultPort!!.address)
+
+        assertNull(parseCustomDnsEndpoint(""))
+        assertNull(parseCustomDnsEndpoint("localhost"))
+        assertNull(parseCustomDnsEndpoint("https://invalid"))
+
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.updateCustomUpstream(doh.protocol, doh.address, doh.sni, doh.dohUrl)
+        assertEquals(UpstreamPreset.CUSTOM, vm.uiState.value.config.upstreamPreset)
+        assertEquals("https://dns.example.org/dns-query", vm.uiState.value.config.customDohUrl)
+    }
+
+    @Test
+    fun honestJsonImportValidationRejectsBlankAndMalformedInput() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.selectUpstreamPreset(UpstreamPreset.QUAD9_DOH)
+
+        assertFalse(vm.importConfigJson(""))
+        assertFalse(vm.importConfigJson("   "))
+        assertFalse(vm.importConfigJson("{invalid json"))
+        // Original config must remain untouched on failed import
+        assertEquals(UpstreamPreset.QUAD9_DOH, vm.uiState.value.config.upstreamPreset)
+
+        val valid = vm.exportConfigJson()
+        val otherVm = NullgateViewModel(autoStartClock = false)
+        assertTrue(otherVm.importConfigJson(valid))
+        assertEquals(UpstreamPreset.QUAD9_DOH, otherVm.uiState.value.config.upstreamPreset)
     }
 }
