@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,22 +71,15 @@ fun RulesScreen(
     var customRulesExpanded by remember { mutableStateOf(false) }
 
     val builtInLists = remember(state.filterLists) { state.filterLists.filter { !it.isCustom } }
-    val hasEnabledCustomList = remember(state.filterLists) {
-        state.filterLists.any { it.isCustom && it.enabled }
-    }
-    val activePreset: RuleProfilePreset? = remember(builtInLists, hasEnabledCustomList) {
-        if (hasEnabledCustomList) {
-            null
-        } else {
-            val oisd = builtInLists.any { it.id == 0 && it.enabled }
-            val hagezi = builtInLists.any { it.id == 1 && it.enabled }
-            val steven = builtInLists.any { it.id == 2 && it.enabled }
-            when {
-                oisd && !hagezi && !steven -> RuleProfilePreset.MINIMAL
-                oisd && hagezi && !steven -> RuleProfilePreset.BALANCED
-                oisd && hagezi && steven -> RuleProfilePreset.STRICT
-                else -> null
-            }
+    val activePreset: RuleProfilePreset? = remember(builtInLists) {
+        val oisd = builtInLists.any { it.id == 0 && it.enabled }
+        val hagezi = builtInLists.any { it.id == 1 && it.enabled }
+        val steven = builtInLists.any { it.id == 2 && it.enabled }
+        when {
+            oisd && !hagezi && !steven -> RuleProfilePreset.MINIMAL
+            oisd && hagezi && !steven -> RuleProfilePreset.BALANCED
+            oisd && hagezi && steven -> RuleProfilePreset.STRICT
+            else -> null
         }
     }
 
@@ -231,10 +225,15 @@ fun RulesScreen(
                             onClick = {
                                 val cleanName = newListName.trim()
                                 val cleanUrl = newListUrl.trim()
-                                val hostPart = cleanUrl.removePrefix("https://").substringBefore('/')
+                                val isHttps = cleanUrl.startsWith("https://", ignoreCase = true)
+                                val hostPart = if (isHttps) {
+                                    cleanUrl.substring(8).substringBefore('/')
+                                } else {
+                                    ""
+                                }
                                 if (cleanName.isEmpty()) {
                                     addListError = "Enter a name for this filter list."
-                                } else if (!cleanUrl.startsWith("https://") || !hostPart.contains('.')) {
+                                } else if (!isHttps || !hostPart.contains('.')) {
                                     addListError = "Enter a valid https:// URL."
                                 } else {
                                     onAddCustomList(cleanName, cleanUrl)
@@ -310,6 +309,9 @@ fun RulesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 60.dp)
+                    .semantics {
+                        stateDescription = if (customRulesExpanded) "Expanded" else "Collapsed"
+                    }
                     .clickable(role = Role.Button) { customRulesExpanded = !customRulesExpanded }
                     .padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,

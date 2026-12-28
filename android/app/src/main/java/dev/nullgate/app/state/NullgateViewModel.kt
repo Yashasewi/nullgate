@@ -75,7 +75,6 @@ class NullgateViewModel(
                 gateStatus = GateStatus.ARMED,
                 pauseRemainingSec = 0,
                 pauseIndefinite = false,
-                showPausePicker = false,
                 showPreVpnDisclosure = false,
                 config = updatedConfig
             )
@@ -90,14 +89,9 @@ class NullgateViewModel(
             it.copy(
                 gateStatus = GateStatus.OFF,
                 pauseRemainingSec = 0,
-                pauseIndefinite = false,
-                showPausePicker = false
+                pauseIndefinite = false
             )
         }
-    }
-
-    fun togglePausePicker() {
-        _uiState.update { it.copy(showPausePicker = !it.showPausePicker) }
     }
 
     fun pauseForMinutes(minutes: Int) {
@@ -115,7 +109,6 @@ class NullgateViewModel(
                 gateStatus = GateStatus.PAUSED,
                 pauseRemainingSec = totalSeconds,
                 pauseIndefinite = indefinite,
-                showPausePicker = false,
                 config = updatedConfig
             )
         }
@@ -316,12 +309,16 @@ class NullgateViewModel(
     fun applyStarterProfile(preset: RuleProfilePreset) {
         _uiState.update { state ->
             val updated = state.filterLists.map { list ->
-                val enabled = when (preset) {
-                    RuleProfilePreset.BALANCED -> list.id == 0 || list.id == 1
-                    RuleProfilePreset.STRICT -> true
-                    RuleProfilePreset.MINIMAL -> list.id == 0
+                if (list.isCustom) {
+                    list
+                } else {
+                    val enabled = when (preset) {
+                        RuleProfilePreset.BALANCED -> list.id == 0 || list.id == 1
+                        RuleProfilePreset.STRICT -> true
+                        RuleProfilePreset.MINIMAL -> list.id == 0
+                    }
+                    list.copy(enabled = enabled)
                 }
-                list.copy(enabled = enabled)
             }
             val totalRules = updated.filter { it.enabled }.sumOf { it.ruleCount.toLong() }
             state.copy(

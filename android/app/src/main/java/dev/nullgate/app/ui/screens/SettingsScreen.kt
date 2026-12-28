@@ -36,8 +36,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.BuildConfig
 import dev.nullgate.app.data.BlockMode
@@ -310,6 +312,9 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 60.dp)
+                    .semantics {
+                        stateDescription = if (appsExpanded) "Expanded" else "Collapsed"
+                    }
                     .clickable(role = Role.Button) { appsExpanded = !appsExpanded }
                     .padding(vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -366,6 +371,9 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 60.dp)
+                    .semantics {
+                        stateDescription = if (advancedExpanded) "Expanded" else "Collapsed"
+                    }
                     .clickable(role = Role.Button) { advancedExpanded = !advancedExpanded }
                     .padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -386,7 +394,8 @@ fun SettingsScreen(
                         text = "Block response, cache timers, backup",
                         style = NullgateTextStyles.Caption,
                         color = colors.textSecondary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 DisclosureChevronIcon(

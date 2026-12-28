@@ -93,7 +93,6 @@ data class NullgateUiState(
     val gateStatus: GateStatus = GateStatus.ARMED,
     val pauseRemainingSec: Int = 0,
     val pauseIndefinite: Boolean = false,
-    val showPausePicker: Boolean = false,
     val showPreVpnDisclosure: Boolean = false,
     val config: NullgateConfig = NullgateConfig(),
 

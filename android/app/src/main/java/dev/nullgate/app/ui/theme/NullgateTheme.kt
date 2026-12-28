@@ -95,7 +95,7 @@ val DarkNullgateColors = NullgateColorTokens(
     coralGlow = Color(0x20E85C68),
     coralSoft = Color(0x1AE85C68),
 
-    chartMuted = Color(0xFF4F4F66)
+    chartMuted = Color(0xFF5F5F7A)
 )
 
 /**
@@ -129,7 +129,7 @@ val LightNullgateColors = NullgateColorTokens(
     coralGlow = Color(0x1CC5303F),
     coralSoft = Color(0x12C5303F),
 
-    chartMuted = Color(0xFFC2C2D4)
+    chartMuted = Color(0xFF8D8DA6)
 )
 
 object NullgateRadii {

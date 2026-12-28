@@ -20,6 +20,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.HourlyTrafficPoint
 import dev.nullgate.app.ui.theme.NullgateTextStyles
@@ -60,10 +62,15 @@ fun TrafficSparklineChart(
 
         Spacer(modifier = Modifier.height(18.dp))
 
+        val totalBlocked = points.sumOf { it.blocked }
+        val totalAllowed = points.sumOf { it.cached + it.allowed }
+        val chartSummary = "Last 24 hours activity chart: $totalBlocked blocked, $totalAllowed allowed across ${points.size} hours"
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(92.dp)
+                .semantics { contentDescription = chartSummary }
         ) {
             val w = size.width
             val h = size.height

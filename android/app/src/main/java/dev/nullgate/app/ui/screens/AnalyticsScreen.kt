@@ -68,7 +68,7 @@ fun AnalyticsScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .offset(x = (-12).dp)
+                            .offset(x = (-18).dp)
                             .size(48.dp)
                             .clip(CircleShape)
                             .semantics { contentDescription = "Back" }
@@ -81,7 +81,7 @@ fun AnalyticsScreen(
                         text = "Today's summary",
                         style = NullgateTextStyles.TopBarTitle.copy(fontSize = 19.sp),
                         color = colors.textPrimary,
-                        modifier = Modifier.offset(x = (-8).dp)
+                        modifier = Modifier.offset(x = (-14).dp)
                     )
                 }
 

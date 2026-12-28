@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nullgate.app.state.GateStatus
@@ -151,8 +152,8 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    if (state.privateDnsConflict) {
-                        // Secondary tonal button when a blocking Private DNS conflict holds primary CTA focus
+                    if (hasTrustAlert) {
+                        // Secondary tonal button when a system trust alert holds primary CTA focus
                         CalmPillButton(
                             text = "Resume protection",
                             onClick = onResumeNow,
@@ -222,9 +223,10 @@ fun HomeScreen(
                     CalmPillButton(
                         text = "Turn on protection",
                         onClick = onSelectArmed,
-                        containerColor = colors.violet,
-                        contentColor = colors.onViolet,
-                        height = 52.dp,
+                        containerColor = if (hasTrustAlert) colors.surfaceSubtle else colors.violet,
+                        borderColor = if (hasTrustAlert) colors.divider else null,
+                        contentColor = if (hasTrustAlert) colors.textPrimary else colors.onViolet,
+                        height = if (hasTrustAlert) 48.dp else 52.dp,
                         horizontalPadding = 30.dp
                     )
                 }
@@ -305,14 +307,16 @@ fun HomeScreen(
                             text = "%,d".format(state.blockedQueries),
                             style = NullgateTextStyles.StatNumber,
                             color = colors.textPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Blocked today",
                             style = NullgateTextStyles.Caption,
                             color = colors.textSecondary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -324,14 +328,16 @@ fun HomeScreen(
                             text = "%.0f%%".format(state.localHandledPct),
                             style = NullgateTextStyles.StatNumber,
                             color = colors.textPrimary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Answered locally",
                             style = NullgateTextStyles.Caption,
                             color = colors.textSecondary,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
