@@ -1,5 +1,6 @@
 package dev.nullgate.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,6 +81,14 @@ fun NullgateRootScreen(
     var currentTab by remember(initialDestination) { mutableStateOf(initialDestination) }
     var showSummary by remember(initialShowSummary) { mutableStateOf(initialShowSummary) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // System Back navigation for Pre-VPN modal & Today's summary detail view
+    BackHandler(enabled = showSummary && !state.showPreVpnDisclosure) {
+        showSummary = false
+    }
+    BackHandler(enabled = state.showPreVpnDisclosure) {
+        viewModel.dismissPreVpnDisclosure()
+    }
 
     LaunchedEffect(state.pendingUndo) {
         val undo = state.pendingUndo ?: return@LaunchedEffect
@@ -153,14 +163,12 @@ fun NullgateRootScreen(
                             state = state,
                             onSelectOff = onDisarmVpn,
                             onSelectArmed = onRequestArmVpn,
-                            onTogglePausePicker = { viewModel.togglePausePicker() },
                             onPauseDurationSelected = onPauseVpn,
                             onResumeNow = onResumeVpn,
                             onDismissFirstRun = { viewModel.dismissFirstRunBanner() },
                             onOpenNetworkSettings = onOpenNetworkSettings,
                             onOpenBatterySettings = onOpenBatterySettings,
                             onSwitchFallbackUpstream = { viewModel.switchToFallbackUpstream() },
-                            onNavigateToSettings = { currentTab = NullgateDestination.SETTINGS },
                             onOpenSummary = { showSummary = true }
                         )
 
@@ -179,15 +187,15 @@ fun NullgateRootScreen(
                             onSyncNow = { viewModel.triggerFilterSync() },
                             onAddCustomRule = { d, a, w -> viewModel.addCustomRule(d, a, w) },
                             onRemoveCustomRule = { viewModel.removeCustomRule(it) },
-                            onAddCustomList = { n, u -> viewModel.addCustomFilterList(n, u) },
-                            onToggleAppBypass = { viewModel.toggleAppBypass(it) },
-                            onDomainTestInputChanged = { viewModel.setDomainTestInput(it) },
-                            onRunDomainTest = { viewModel.testDomainLookup() }
+                            onAddCustomList = { n, u -> viewModel.addCustomFilterList(n, u) }
                         )
 
                         NullgateDestination.SETTINGS -> SettingsScreen(
                             state = state,
                             onSelectUpstreamPreset = { viewModel.selectUpstreamPreset(it) },
+                            onUpdateCustomUpstream = { proto, addr, sni, dohUrl ->
+                                viewModel.updateCustomUpstream(proto, addr, sni, dohUrl)
+                            },
                             onSelectBlockMode = { viewModel.selectBlockMode(it) },
                             onBlockTtlChanged = { viewModel.setBlockTtlSec(it) },
                             onToggleFastRejectDot853 = { viewModel.setFastRejectDot853(it) },
@@ -199,11 +207,14 @@ fun NullgateRootScreen(
                             onFlushCache = onFlushCache,
                             onSelectThemeMode = { viewModel.setThemeMode(it) },
                             onToggleStartOnBoot = { viewModel.setStartOnBoot(it) },
+                            onToggleAppBypass = { viewModel.toggleAppBypass(it) },
+                            onDomainTestInputChanged = { viewModel.setDomainTestInput(it) },
+                            onRunDomainTest = { viewModel.testDomainLookup() },
                             onExportConfig = {
                                 onCopyText("Nullgate JSON config", viewModel.exportConfigJson())
                             },
-                            onImportConfigSample = {
-                                viewModel.importConfigJson(viewModel.exportConfigJson())
+                            onImportConfig = { rawJson ->
+                                viewModel.importConfigJson(rawJson)
                             },
                             onCopyDiagnostics = {
                                 onCopyText("redacted diagnostics", viewModel.buildRedactedDiagnostics())
@@ -264,6 +275,7 @@ private fun NullgateBottomBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics { this.selected = isSelected }
                         .clickable(role = Role.Tab) { onSelect(dest) }
                         .padding(vertical = 8.dp),

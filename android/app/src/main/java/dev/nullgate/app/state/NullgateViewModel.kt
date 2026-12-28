@@ -334,22 +334,25 @@ class NullgateViewModel(
     }
 
     fun addCustomRule(domain: String, action: String, wildcard: Boolean) {
-        val clean = domain.trim().lowercase().removePrefix("*.")
+        val trimmed = domain.trim().lowercase()
+        val isWildcard = wildcard || trimmed.startsWith("*.")
+        val clean = trimmed.removePrefix("*.")
         if (clean.isEmpty() || !clean.contains('.')) return
         val rule = CustomRuleEntity(
             id = System.currentTimeMillis(),
             domain = clean,
             action = action,
-            wildcard = wildcard,
-            note = if (wildcard) "Wildcard rule" else "Exact rule"
+            wildcard = isWildcard,
+            note = if (isWildcard) "Wildcard rule" else "Exact rule"
         )
         _uiState.update { state ->
             val next = listOf(rule) + state.customRules.filterNot {
                 it.domain.equals(clean, ignoreCase = true)
             }
+            val display = if (isWildcard) "*.$clean" else clean
             state.copy(
                 customRules = next,
-                transientMessage = "${if (action == "allow") "Allowed" else "Blocked"} $clean"
+                transientMessage = "${if (action == "allow") "Allowed" else "Blocked"} $display"
             )
         }
     }
@@ -461,6 +464,7 @@ class NullgateViewModel(
                 customDohUrl = dohUrl
             )
         }
+        _uiState.update { it.copy(transientMessage = "Saved custom DNS server") }
     }
 
     fun selectBlockMode(mode: BlockMode) {
@@ -506,7 +510,12 @@ class NullgateViewModel(
     fun exportConfigJson(): String = NullgateConfig.toJson(_uiState.value.config)
 
     fun importConfigJson(rawJson: String): Boolean {
-        val result = NullgateConfig.fromJson(rawJson)
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(transientMessage = "Paste valid Nullgate JSON first") }
+            return false
+        }
+        val result = NullgateConfig.fromJson(trimmed)
         val parsed = result.getOrNull() ?: run {
             _uiState.update { it.copy(transientMessage = "Invalid config JSON") }
             return false
@@ -525,17 +534,14 @@ class NullgateViewModel(
         val s = _uiState.value
         val topList = s.listAttribution.firstOrNull()?.name ?: "None"
         return buildString {
-            appendLine("Nullgate 24h Local DNS Summary (Redacted)")
-            appendLine("Queries: %,d · Blocked: %,d (%.1f%%) · Cached: %,d (%.1f%%)".format(
-                s.totalQueries, s.blockedQueries, s.blockRatePct, s.cachedQueries, s.cacheHitPct
+            appendLine("Nullgate Today's Summary (Redacted)")
+            appendLine("Blocked today: %,d of %,d lookups (%.1f%%)".format(
+                s.blockedQueries, s.totalQueries, s.blockRatePct
             ))
-            appendLine("Estimated radio wakeups saved: %,d".format(s.radioWakeupsSaved))
-            appendLine("Latency: p50 %.1f ms · p95 %.1f ms · Engine RSS: %.1f MB".format(
-                s.medianLatencyMs, s.p95LatencyMs, s.engineRssMb
+            appendLine("Answered locally: %.0f%% (%,d blocked, %,d cached)".format(
+                s.localHandledPct, s.blockedQueries, s.cachedQueries
             ))
-            appendLine("Top triggering list: $topList · Active DB: %,d rules (%s mmap)".format(
-                s.dbRules, SampleTelemetry.formatBytes(s.dbMmapBytes)
-            ))
+            appendLine("Top list: $topList (%,d active rules)".format(s.dbRules))
             append("100% on-device · Zero domains included")
         }
     }

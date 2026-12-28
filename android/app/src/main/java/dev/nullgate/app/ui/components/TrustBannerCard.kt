@@ -3,11 +3,13 @@ package dev.nullgate.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,10 +18,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
@@ -33,7 +37,7 @@ enum class NoticeTone {
 
 /**
  * Compact, calm alert notice surface used sparingly ONLY for real system warnings
- * (e.g., Private DNS conflict, upstream outage, or battery restriction).
+ * (e.g., Android Private DNS conflict, upstream outage, or battery restriction).
  */
 @Composable
 fun CalmNoticeSurface(
@@ -42,6 +46,7 @@ fun CalmNoticeSurface(
     tone: NoticeTone,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
+    primaryAction: Boolean = false,
     onAction: (() -> Unit)? = null,
     onDismiss: (() -> Unit)? = null
 ) {
@@ -53,12 +58,12 @@ fun CalmNoticeSurface(
     when (tone) {
         NoticeTone.AMBER -> {
             containerColor = colors.amberSoft
-            borderColor = colors.amber.copy(alpha = 0.28f)
+            borderColor = colors.amber.copy(alpha = 0.30f)
             accentColor = colors.amber
         }
         NoticeTone.CORAL -> {
             containerColor = colors.coralSoft
-            borderColor = colors.coral.copy(alpha = 0.28f)
+            borderColor = colors.coral.copy(alpha = 0.30f)
             accentColor = colors.coral
         }
         NoticeTone.NEUTRAL -> {
@@ -74,7 +79,7 @@ fun CalmNoticeSurface(
             .clip(NullgateRadii.NoticeShape)
             .background(containerColor)
             .border(1.dp, borderColor, NullgateRadii.NoticeShape)
-            .padding(16.dp)
+            .padding(18.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -107,28 +112,39 @@ fun CalmNoticeSurface(
             }
 
             if (onDismiss != null) {
-                Text(
-                    text = "Dismiss",
-                    style = NullgateTextStyles.ButtonSmall,
-                    color = colors.textMuted,
+                Box(
                     modifier = Modifier
-                        .clickable(onClick = onDismiss)
-                        .padding(start = 8.dp, top = 2.dp, bottom = 2.dp)
-                )
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clickable(role = Role.Button, onClick = onDismiss),
+                    contentAlignment = Alignment.TopEnd
+                ) {
+                    Text(
+                        text = "Dismiss",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.textMuted
+                    )
+                }
             }
         }
 
         if (actionLabel != null && onAction != null) {
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             CalmPillButton(
                 text = actionLabel,
                 onClick = onAction,
-                containerColor = if (colors.isDark) colors.surfaceSubtle else Color.White,
-                borderColor = borderColor,
-                contentColor = accentColor,
-                height = 38.dp,
-                horizontalPadding = 18.dp,
-                textStyle = NullgateTextStyles.ButtonSmall
+                containerColor = if (primaryAction) {
+                    colors.violet
+                } else if (colors.isDark) {
+                    colors.surfaceSubtle
+                } else {
+                    Color.White
+                },
+                borderColor = if (primaryAction) null else borderColor,
+                contentColor = if (primaryAction) colors.onViolet else accentColor,
+                height = 48.dp,
+                horizontalPadding = 22.dp,
+                textStyle = if (primaryAction) NullgateTextStyles.Button else NullgateTextStyles.ButtonSmall,
+                modifier = if (primaryAction) Modifier.fillMaxWidth() else Modifier
             )
         }
     }
@@ -136,6 +152,7 @@ fun CalmNoticeSurface(
 
 /**
  * Calm plain-language Pre-VPN disclosure modal shown before Android's VpnService.prepare().
+ * Consumes clicks inside the card so tapping the dialog body never accidentally dismisses it.
  */
 @Composable
 fun PreVpnDisclosureCard(
@@ -150,6 +167,11 @@ fun PreVpnDisclosureCard(
             .clip(RoundedCornerShape(22.dp))
             .background(if (colors.isDark) colors.surfaceElevated else Color.White)
             .border(1.dp, colors.divider, RoundedCornerShape(22.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .padding(24.dp)
     ) {
         Text(
@@ -196,7 +218,7 @@ fun PreVpnDisclosureCard(
                 containerColor = colors.surfaceSubtle,
                 borderColor = colors.divider,
                 contentColor = colors.textSecondary,
-                height = 46.dp,
+                height = 48.dp,
                 modifier = Modifier.weight(1f)
             )
             CalmPillButton(
@@ -204,7 +226,7 @@ fun PreVpnDisclosureCard(
                 onClick = onConfirm,
                 containerColor = colors.violet,
                 contentColor = colors.onViolet,
-                height = 46.dp,
+                height = 48.dp,
                 modifier = Modifier.weight(1.3f)
             )
         }

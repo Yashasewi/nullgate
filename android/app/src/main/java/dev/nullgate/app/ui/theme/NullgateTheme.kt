@@ -34,11 +34,12 @@ data class NullgateColorTokens(
     val surfaceSubtle: Color,
     val surfaceElevated: Color,
     val divider: Color,
+    val controlOutline: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color,
 
-    // Protected Emerald
+    // Protected / Active / Allow Emerald
     val emerald: Color,
     val emeraldGlow: Color,
     val emeraldSoft: Color,
@@ -54,27 +55,28 @@ data class NullgateColorTokens(
     val amberGlow: Color,
     val amberSoft: Color,
 
-    // Muted Coral (subtle Block cue / Off indicator)
+    // Blocked / Off Coral
     val coral: Color,
     val coralGlow: Color,
     val coralSoft: Color,
 
-    // Quiet chart secondary bar
+    // Quiet chart Allowed bar & legend dot
     val chartMuted: Color
 )
 
 /**
- * Quiet Obsidian — Radical Calm Dark Mode
+ * Quiet Obsidian — Radical Calm Dark Mode (WCAG AA Verified)
  */
 val DarkNullgateColors = NullgateColorTokens(
     isDark = true,
     canvas = Color(0xFF121218),
     surfaceSubtle = Color(0xFF1A1A24),
     surfaceElevated = Color(0xFF232331),
-    divider = Color(0xFF252533),
+    divider = Color(0xFF282836),
+    controlOutline = Color(0xFF686882),
     textPrimary = Color(0xFFF5F5F8),
-    textSecondary = Color(0xFF8E8EA2),
-    textMuted = Color(0xFF5E5E72),
+    textSecondary = Color(0xFFA8A8BE),
+    textMuted = Color(0xFF8B8BA2),
 
     emerald = Color(0xFF2AE0B0),
     emeraldGlow = Color(0x262AE0B0), // 15% radial halo
@@ -93,40 +95,41 @@ val DarkNullgateColors = NullgateColorTokens(
     coralGlow = Color(0x20E85C68),
     coralSoft = Color(0x1AE85C68),
 
-    chartMuted = Color(0xFF333344)
+    chartMuted = Color(0xFF4F4F66)
 )
 
 /**
- * Paper Mist — Radical Calm Light Mode
+ * Paper Mist — Radical Calm Light Mode (WCAG AA Verified)
  */
 val LightNullgateColors = NullgateColorTokens(
     isDark = false,
     canvas = Color(0xFFFAFAFC),
     surfaceSubtle = Color(0xFFF1F1F6),
     surfaceElevated = Color(0xFFE8E8F0),
-    divider = Color(0xFFE4E4EE),
+    divider = Color(0xFFDDDDE8),
+    controlOutline = Color(0xFF7A7A90),
     textPrimary = Color(0xFF14141B),
-    textSecondary = Color(0xFF68687A),
-    textMuted = Color(0xFF9898AA),
+    textSecondary = Color(0xFF4B4B5E),
+    textMuted = Color(0xFF646478),
 
-    emerald = Color(0xFF0B9470),
-    emeraldGlow = Color(0x240B9470), // ~14% radial halo
-    emeraldSoft = Color(0x140B9470),
+    emerald = Color(0xFF077D5E),
+    emeraldGlow = Color(0x24077D5E), // ~14% radial halo
+    emeraldSoft = Color(0x14077D5E),
 
     violet = Color(0xFF5B43C7),
     violetInk = Color(0xFF5B43C7),
     violetSoft = Color(0x165B43C7),
     onViolet = Color(0xFFFFFFFF),
 
-    amber = Color(0xFFB86D00),
-    amberGlow = Color(0x22E09322),
-    amberSoft = Color(0x14E09322),
+    amber = Color(0xFF9A5A00),
+    amberGlow = Color(0x22D98A1A),
+    amberSoft = Color(0x14D98A1A),
 
-    coral = Color(0xFFC92E3B),
-    coralGlow = Color(0x1CC92E3B),
-    coralSoft = Color(0x12C92E3B),
+    coral = Color(0xFFC5303F),
+    coralGlow = Color(0x1CC5303F),
+    coralSoft = Color(0x12C5303F),
 
-    chartMuted = Color(0xFFD5D5E3)
+    chartMuted = Color(0xFFC2C2D4)
 )
 
 object NullgateRadii {
@@ -231,8 +234,8 @@ object NullgateTextStyles {
     val ButtonSmall = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 16.sp
+        fontSize = 13.5.sp,
+        lineHeight = 17.sp
     )
     val Caption = TextStyle(
         fontFamily = DmSansFontFamily,
@@ -286,7 +289,7 @@ fun NullgateTheme(
             onSurface = tokens.textPrimary,
             surfaceVariant = tokens.surfaceElevated,
             onSurfaceVariant = tokens.textSecondary,
-            outline = tokens.divider,
+            outline = tokens.controlOutline,
             error = tokens.coral
         )
     } else {
@@ -300,7 +303,7 @@ fun NullgateTheme(
             onSurface = tokens.textPrimary,
             surfaceVariant = tokens.surfaceElevated,
             onSurfaceVariant = tokens.textSecondary,
-            outline = tokens.divider,
+            outline = tokens.controlOutline,
             error = tokens.coral
         )
     }

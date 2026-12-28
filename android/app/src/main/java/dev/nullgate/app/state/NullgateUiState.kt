@@ -27,9 +27,9 @@ enum class ActivityFilter(val label: String) {
 }
 
 enum class RuleProfilePreset(val label: String, val subtitle: String, val ruleEstimate: String) {
+    MINIMAL("Light", "OISD Big only", "249k rules"),
     BALANCED("Standard", "OISD Big and HaGeZi", "420k rules"),
-    STRICT("Strict", "All 3 lists enabled", "468k rules"),
-    MINIMAL("Light", "OISD Big only", "249k rules")
+    STRICT("Strict", "All 3 lists enabled", "468k rules")
 }
 
 data class QueryItem(

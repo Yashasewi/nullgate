@@ -4,13 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +37,8 @@ import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
  * Calm 1-Tap Detail View: Today's summary.
- * Open hero stat (NO boxed card), quiet 24-hour activity sparkline, hairline-divided top 5 blocked domains.
+ * Plain-English hero stat consistent with Home, quiet 24h sparkline (Coral Blocked / Slate Allowed),
+ * and hairline-divided top 5 blocked domains.
  */
 @Composable
 fun AnalyticsScreen(
@@ -46,69 +48,73 @@ fun AnalyticsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val localTotal = state.localHandledCount
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 36.dp)
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 56.dp)
     ) {
-        // Clean top bar: back icon + Today's summary + quiet Copy text button
+        // Clean top bar: 48dp optically aligned back target + Today's summary + >= 48dp Copy button
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .offset(x = (-12).dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .semantics { contentDescription = "Back" }
                             .clickable(role = Role.Button, onClick = onBack),
-                        contentAlignment = Alignment.CenterStart
+                        contentAlignment = Alignment.Center
                     ) {
                         BackChevronIcon(tint = colors.textPrimary)
                     }
                     Text(
                         text = "Today's summary",
                         style = NullgateTextStyles.TopBarTitle.copy(fontSize = 19.sp),
-                        color = colors.textPrimary
+                        color = colors.textPrimary,
+                        modifier = Modifier.offset(x = (-8).dp)
                     )
                 }
 
-                Text(
-                    text = "Copy",
-                    style = NullgateTextStyles.Button.copy(fontSize = 14.5.sp),
-                    color = colors.textSecondary,
+                Box(
                     modifier = Modifier
-                        .clickable(onClick = onCopyRedactedSummary)
-                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp)
-                )
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clickable(role = Role.Button, onClick = onCopyRedactedSummary)
+                        .padding(start = 8.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text(
+                        text = "Copy",
+                        style = NullgateTextStyles.Button.copy(fontSize = 14.5.sp),
+                        color = colors.textSecondary
+                    )
+                }
             }
         }
 
-        // Open hero stat (NO boxed card)
+        // Open hero stat matching Home (Blocked today in Coral + plain-English local summary)
         item {
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             Text(
-                text = "%,d".format(state.radioWakeupsSaved),
+                text = "%,d".format(state.blockedQueries),
                 style = NullgateTextStyles.HeroStat,
-                color = colors.emerald
+                color = colors.coral
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "Radio wakeups avoided today",
+                text = "Blocked today",
                 style = NullgateTextStyles.TopBarTitle,
                 color = colors.textPrimary
             )
@@ -116,16 +122,15 @@ fun AnalyticsScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "%,d of %,d lookups were answered directly on your phone.".format(
-                    localTotal,
-                    state.totalQueries
+                text = "%.0f%% of lookups were answered locally on your phone, saving battery.".format(
+                    state.localHandledPct
                 ),
                 style = NullgateTextStyles.Body,
                 color = colors.textSecondary
             )
         }
 
-        // Quiet 24-hour activity sparkline (NO outer card border)
+        // Quiet 24-hour activity sparkline (Coral Blocked + Muted Slate Allowed)
         item {
             Spacer(modifier = Modifier.height(30.dp))
             CalmHairline()
@@ -134,7 +139,7 @@ fun AnalyticsScreen(
             TrafficSparklineChart(points = state.hourly24h)
         }
 
-        // Hairline-divided Top blocked domains (top 5, plain right-aligned count, NO badges)
+        // Hairline-divided Top blocked domains (top 5, plain right-aligned count)
         item {
             Spacer(modifier = Modifier.height(30.dp))
             CalmHairline()

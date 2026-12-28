@@ -264,6 +264,23 @@ fun BackChevronIcon(tint: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun ForwardChevronIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(16.dp)) {
+        val sw = 1.6.dp.toPx()
+        val path = Path().apply {
+            moveTo(size.width * 0.38f, size.height * 0.22f)
+            lineTo(size.width * 0.68f, size.height * 0.50f)
+            lineTo(size.width * 0.38f, size.height * 0.78f)
+        }
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
 fun DisclosureChevronIcon(
     expanded: Boolean,
     tint: Color,

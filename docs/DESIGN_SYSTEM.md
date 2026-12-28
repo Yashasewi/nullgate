@@ -1,71 +1,71 @@
-# Nullgate Design System (Tim Gabe Level-4 Playbook)
+# Nullgate Design System (`v0.3.0-alpha` — Radical Calm Minimalism)
 
-Derived directly from the Tim Gabe design research archive (`/home/yash/Bloody/docs/tim-gabe/`, specifically `00`, `02`, `09`, `10`, `13`, `16`, and `SYNTHESIS.md`).
+## 1. Point of View
+**"Vast silence, one clear focal point per screen, plain human language."**
+- Nullgate avoids SaaS card-stacking, sysadmin jargon on consumer screens, ALL-CAPS eyebrows, and middle-dot chains (`A · B · C`).
+- Screens breathe on an open canvas with generous vertical spacing (`24–32.dp`) and whisper-thin `0.5.dp` horizontal hairlines. Subtle surface fills are reserved exclusively for interactive pills, inputs, segmented controls, and system warnings.
+- **Zero `:vpn` overhead:** pure Jetpack Compose Canvas vector geometry, zero Lottie, zero bitmaps/sprites, zero GPU `RenderEffect` blur shaders, and zero 60fps idle animations.
 
-## 1. Point of View (One Unifying Concept)
-**"Quiet Precision — a silent hardware-grade gate between your phone and tracker noise."**
-- Nullgate is NOT a flashy "cyber shield" VPN. It feels like a bespoke Dieter Rams / Teenage Engineering / Holdout-grade pocket instrument: obsidian surfaces, hairline strokes, crisp tabular telemetry, zero hype, zero telemetry, zero dark patterns.
-- **No AI slop tells:** Never use purple-to-blue gradients, generic glowing shields, fake security scores ("98% Protected!"), gamified streaks/XP/leaderboards, or "government form" multi-step onboarding wizards.
+---
 
-## 2. Color Tokens (Strict Semantic Restraint — Dark-First + Adaptive Light)
-Never scatter ad-hoc hex codes or random opacity literals across screens. Every color comes from `NullgateColors`:
+## 2. Typography — DM Sans (`tnum`)
+- Embedded OFL **DM Sans** (`dm_sans_regular`, `dm_sans_medium`, `dm_sans_semibold`, `dm_sans_bold`).
+- Conversational **sentence case** everywhere (`Blocked today`, `Answered locally`, `Protection level`, `Filter lists`, `DNS provider`, `Advanced`).
+- Tabular figures (`fontFeatureSettings = "tnum"`) on every numeric metric, timer (`14:48`), percentage (`86%`), and count (`4,962`) so live updates never shift horizontally.
 
-### Dark Theme (Default — OLED-Friendly Obsidian)
-- `bgCanvas`: `#0B0D10` (deep obsidian, not pure `#000000` harshness)
-- `surfaceBase`: `#13171D` (primary cards)
-- `surfaceElevated`: `#1A2029` (raised pills, sheets, selected controls)
-- `surfaceSubtle`: `#10141A` (recessed chart wells / tracks)
-- `hairline`: `#252D38` (1dp subtle borders; crisp instrument separation)
-- `textPrimary`: `#F2F5F8`
-- `textSecondary`: `#94A0B2`
-- `textMuted`: `#647082`
-- `gateActive` (Signal Emerald — Gate Armed / Clean): `#22C58B` (`gateActiveContainer`: `#102921`)
-- `gateBlocked` (Ember Amber — Blocked Tracker / Caution): `#F59E0B` (`gateBlockedContainer`: `#2B1F0D`)
-- `gateCached` (Cool Slate Cyan — Local TTL Cache Hit / Radio Saved): `#38BDF8` (`gateCachedContainer`: `#0F2430`)
-- `gateDanger` (Crisp Crimson — Error / Stop / Fault): `#EF4444` (`gateDangerContainer`: `#2D1418`)
+---
 
-### Light Theme (Adaptive Paper-Slate Precision)
-- `bgCanvas`: `#F4F6F8`
-- `surfaceBase`: `#FFFFFF`
-- `surfaceElevated`: `#EDF1F5`
-- `surfaceSubtle`: `#E8EDF2`
-- `hairline`: `#D7DFE9`
-- `textPrimary`: `#0F172A`
-- `textSecondary`: `#475569`
-- `textMuted`: `#7B8798`
-- `gateActive`: `#0F9D6B` (`gateActiveContainer`: `#E5F7F0`)
-- `gateBlocked`: `#C97A06` (`gateBlockedContainer`: `#FEF4E2`)
-- `gateCached`: `#0284C7` (`gateCachedContainer`: `#E5F4FD`)
-- `gateDanger`: `#DC2626` (`gateDangerContainer`: `#FEECEC`)
+## 3. WCAG AA Color Tokens (`NullgateTheme.kt`)
 
-## 3. Geometry & Typography ("100th-Screen Consistency")
-- **Concentric radii:**
-  - Hero card / bottom sheet: `24.dp` (`padding = 16.dp`)
-  - Standard section card: `16.dp` (`padding = 16.dp`)
-  - Inline banner / status callout / tile: `12.dp` (`padding = 12.dp`)
-  - Chips / pills / segmented inner item: `10.dp` (or `CircleShape` for status pills)
-- **Tabular digits everywhere (`fontFeatureSettings = "tnum"`):** Every counter, latency (`0.4 ms`), percentage (`89.4%`), RAM (`19.8 MB`), countdown timer (`Paused · 14:22`), and rule count (`468,194`) MUST use tabular monospace/tnum figures so live updates never jitter horizontally.
-- **Hierarchy:** Bold oversized hero metric (`32sp`–`36sp` tnum) + quiet uppercase tracked eyebrow labels (`11sp`, `0.08em` tracking) + crisp body (`14sp`).
+### Quiet Obsidian (Dark)
+| Token | Hex | Usage |
+|---|---|---|
+| `canvas` | `#121218` | Open screen & bottom-bar canvas |
+| `surfaceSubtle` | `#1A1A24` | Search input, segmented tracks, quiet pills |
+| `surfaceElevated` | `#232331` | Active segment, snackbars, disclosure modal |
+| `divider` | `#282836` | `0.5.dp` horizontal hairlines |
+| `controlOutline` | `#686882` | Unselected radio rings & OFF switch borders (`>= 3.5:1`) |
+| `textPrimary` | `#F5F5F8` | Headings, domains, active labels |
+| `textSecondary` | `#A8A8BE` | Subtitles, section titles |
+| `textMuted` | `#8B8BA2` | Quiet captions & placeholders (`>= 4.8:1` WCAG AA) |
+| `chartMuted` | `#4F4F66` | Allowed traffic bars & legend dot |
 
-## 4. Signature Element (Rule #2 — Only Nullgate Would Build This)
-1. **The Gate Switch + Live Protection Ring (`GateStatusRing`):** A tactile segmented hero control (`Off` · `Armed` · `Paused`) paired with a bespoke `Canvas` precision ring showing the live 3-way split of your traffic (**Blocked** ember · **Cached locally** cyan · **Forwarded** slate) — marrying Nullgate's `0.0.0.0` gate emblem directly with live telemetry.
-2. **Instant "Allow / Block" at the Point of Action (Amplitude 13× Placement):** In the Activity log, every domain row shows the exact rule list pill (`OISD`, `HaGeZi`, `StevenBlack`, `Cache`, `Upstream`) and a single tap toggles an instant Allow/Block override with an immediate **Undo** bar — never forcing the user to copy a domain and hunt through a Settings menu.
-3. **1-Tap Forgiveness Pause with Ticking Clock:** Pressing `Pause` gives 1-tap `15m` / `1h` / `Until restart` with a live ticking countdown banner (`Gate paused · Resumes in 14:52`) and a 1-tap `Resume now` button.
+### Paper Mist (Light)
+| Token | Hex | Usage |
+|---|---|---|
+| `canvas` | `#FAFAFC` | Open screen & bottom-bar canvas |
+| `surfaceSubtle` | `#F1F1F6` | Inputs, segmented tracks, quiet pills |
+| `surfaceElevated` | `#E8E8F0` | Pressed / elevated neutral surfaces |
+| `divider` | `#DDDDE8` | `0.5.dp` horizontal hairlines |
+| `controlOutline` | `#7A7A90` | Unselected radio rings & OFF switch borders (`>= 4.0:1`) |
+| `textPrimary` | `#14141B` | Primary ink |
+| `textSecondary` | `#4B4B5E` | Secondary ink |
+| `textMuted` | `#646478` | Quiet captions (`>= 5.1:1` WCAG AA) |
+| `chartMuted` | `#C2C2D4` | Allowed traffic bars & legend dot |
 
-## 5. Non-Happy-Path Trust Screens (SolCard "15 Status Screens" Discipline)
-Every failure/warning state gets first-class craft, plain-English explanation, and a 1-tap recovery action:
-1. **Zero-Wall First Launch (Granola Rule):** Opens straight onto the live Home screen with a single dismissible inline trust strip: *"100% local · Zero telemetry · Runs on-device. Tap Arm to start filtering."* — auto-dismisses the instant the gate is armed.
-2. **Pre-VPN Permission Disclosure:** Before invoking Android's scary `VpnService.prepare()` system dialog, explain calmly in an inline sheet: *"Android uses a local VPN slot to filter DNS on-device. Zero traffic leaves through any remote VPN server."*
-3. **Android Private DNS Conflict Detector:** If system Private DNS (DoT) is enabled, detect it and show an inline warning card explaining why queries bypass the gate + 1-tap **Open Network Settings** deep link.
-4. **Battery Optimization / Doze Recovery:** If Android restricts background execution, show a calm inline card explaining why the gate could sleep + 1-tap **Allow Unrestricted** button.
-5. **Upstream Outage / Fallback Banner:** If the primary DoH/DoT upstream fails health checks, surface a clear status pill (`Upstream degraded · Retrying` / `Switch preset`) instead of silently hanging internet access.
-6. **Zero-Rule / Syncing State:** Show real progress (`Compiling 468,194 rules → mmap…`) and starter 1-tap presets (*Balanced · OISD + HaGeZi*, *Strict*, *Minimal*) when lists are empty.
-7. **Privacy Redaction Toggle:** 1-tap eye button in Activity/Analytics blurs domain names for shoulder-surfing/screenshot safety.
+### Unified Semantic Accents (One Signal at a Time)
+| Semantic Role | Dark | Light | Where Used |
+|---|---|---|---|
+| **Protected / Active / Allow** (Emerald) | `#2AE0B0` | `#077D5E` | Armed Shield Power Dial, `Protected` state, ON switches, `Allow` actions |
+| **Blocked / Off** (Coral) | `#E85C68` | `#C5303F` | Blocked activity dot, `Block` actions, 24h Blocked bars & hero total, `Not protected` |
+| **Action CTA** (Violet) | `#6E56CF` | `#5B43C7` | Primary CTA only when user must act (`Turn on protection`, `Resume protection`, `Open network settings` on conflict) |
+| **Paused / Alert** (Amber) | `#F0AA4A` | `#9A5A00` | Paused dial & countdown (`14:48`), Android Private DNS warning notice |
 
-## 6. Navigation (5 Clean, Uncluttered Destinations)
-Bottom bar with 5 crisp icons & short labels (never shifting positions across screens):
-1. **Gate** (`HomeScreen`): Power strip (`Off / Armed / Pause`), live protection ring, 4 key metrics (Blocked, Cache Hit %, Radio Saved, Engine RAM/Latency), 24h Canvas traffic chart, inline trust/status banners, active upstream + profile pill.
-2. **Activity** (`ActivityScreen`): Real-time searchable & filterable query log (`All / Blocked / Cached / Allowed`), source list badge, latency µs, qtype (`A`, `AAAA`, `HTTPS`), 1-tap Allow/Block override + Undo snackbar, Privacy blur toggle.
-3. **Rules** (`RulesScreen`): Compiled `.ngdb` summary card (`mmap` size, rule count, last sync), toggleable filter lists (OISD, HaGeZi, StevenBlack, Custom URL), 1-tap Sync Now, Custom Allow/Deny rules list, Per-App Bypass (Split Tunnel).
-4. **Insights** (`AnalyticsScreen`): Strictly self-referential "Cohort of One" insights (zero guilt/streaks): 24h Blocked/Cached/Allowed breakdown, estimated cellular radio wakeups saved, Top Blocked Domains, Top Triggering Lists horizontal bars, Query Type breakdown (`A`/`AAAA`/`HTTPS`), Latency p50/p95 histogram, 1-tap **Copy Redacted Summary**.
-5. **Settings** (`SettingsScreen`): Upstream DNS transport (`DoH`, `DoT`, `UDP`) + curated zero-log presets (Cloudflare, Quad9, Mullvad, AdGuard, Custom), Block Mode (`0.0.0.0 Null IP`, `NXDOMAIN`, `NODATA SOA`) + Block TTL slider (`5s–3600s`), Cache tuning (min/max TTL, negative cache, serve-stale), Theme (`System / Dark / Light`), Config Export/Import JSON, and Redacted Diagnostics copy.
+---
+
+## 4. Navigation & Screen Architecture
+**4 calm bottom tabs** (`Home`, `Activity`, `Lists`, `Settings`) with thin stroke icons and monochrome active contrast on the open canvas, plus a **1-tap `Today's summary`** secondary detail screen (`BackHandler` supported):
+
+1. **Home:** Whisper-quiet `Ø Nullgate` top bar, centered 144 dp **Shield Power Dial** (power-ring arc + 12 o'clock stem + `Ø` shield emblem, `Role.Switch` semantics, soft static radial glow), honest 1-tap `Pause for 15 min` (`48.dp`), single `0.5.dp` hairline above `4,962 Blocked today` / `86% Answered locally` and `View today's summary >`.
+   - **Paused:** Live `14:48` inside the amber dial (or minimal `||` bars when paused indefinitely), concise subtitle (`Resumes automatically` / `Until your phone restarts`), `Resume protection`, plus `1 hour` / `Until restart` / `Turn off` quick links. When Android Private DNS conflicts, `Open network settings` becomes the primary CTA inside a single calm amber notice.
+2. **Activity:** Plain heading + `48.dp` Blur eye toggle, `Search domains` input, 3 filter pills (`All`, `Blocked`, `Allowed` with no counts), open hairline-divided rows (status dot, domain + plain-English reason, borderless `Allow`/`Block` text button + Undo snackbar) gliding under a gentle bottom canvas fade.
+3. **Lists:** Plain heading + `420,330 domains active` + `Update`, monotonic `Protection level` (`Light | Standard | Strict`, nullable when custom combination active), full-row `toggleable` `Filter lists` (`OISD Big`, `HaGeZi Ultimate`, `StevenBlack`) with sleek `44×26.dp` pure-Compose `CalmSwitch`es, and collapsible `Custom rules` with wildcard (`*.`) support and explicit `Block` / `Allow` buttons.
+4. **Today's summary:** Optically aligned `48.dp` back chevron + `Copy`, open `4,962` Coral hero stat (`Blocked today` + local battery-saving summary), open-canvas 24-hour sparkline (`Coral` Blocked + `Slate` Allowed), and top 5 blocked domains.
+5. **Settings:** 4 hairline-divided `DNS provider` radio rows (`Cloudflare`, `Quad9`, `AdGuard`, `Custom` with inline auto-detecting DoH/DoT form), `Appearance` (`System | Dark | Light`), `Protection` (`Device cache` + collapsed `App exceptions`), and collapsed `Advanced` housing power controls (`Prevent encrypted DNS bypass`, block response mode, TTL steppers, `Start on boot`, `Check a domain`, Export / real inline Import JSON, redacted diagnostics, engine RSS, and dynamic app version from `PackageManager`).
+
+---
+
+## 5. Accessibility & Ergonomics
+- All interactive controls meet `>= 48.dp` minimum touch bounds.
+- Every toggle row uses full-row `Modifier.toggleable(role = Role.Switch)` so TalkBack announces label, subtitle, and state as one unit; radio rows use `Modifier.selectable(role = Role.RadioButton)`; tabs/segments expose `selected` semantics; steppers expose explicit `Decrease …` / `Increase …` content descriptions.
+- System `BackHandler` closes `Today's summary` and the Pre-VPN disclosure modal cleanly; modal interior taps never leak through to the backdrop scrim.

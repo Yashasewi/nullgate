@@ -26,8 +26,8 @@ import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
- * Quiet open-canvas 24-hour activity sparkline: thin minimal bars in Protected Emerald
- * and muted slate, with zero outer card border and simple 00:00 / 12:00 / Now labels.
+ * Quiet open-canvas 24-hour activity sparkline with unified app-wide color semantics:
+ * Blocked = Coral (`colors.coral`), Allowed = Muted Slate (`colors.chartMuted`).
  */
 @Composable
 fun TrafficSparklineChart(
@@ -53,7 +53,7 @@ fun TrafficSparklineChart(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SparklineLegendDot(colors.emerald, "Blocked")
+                SparklineLegendDot(colors.coral, "Blocked")
                 SparklineLegendDot(colors.chartMuted, "Allowed")
             }
         }
@@ -69,7 +69,6 @@ fun TrafficSparklineChart(
             val h = size.height
             val baselineY = h - 1.dp.toPx()
 
-            // Whisper-thin bottom baseline
             drawLine(
                 color = colors.divider,
                 start = Offset(0f, baselineY),
@@ -111,7 +110,7 @@ fun TrafficSparklineChart(
                 if (blockedH > 1f) {
                     val segH = (blockedH - gapV).coerceAtLeast(2.dp.toPx())
                     drawRoundRect(
-                        color = colors.emerald,
+                        color = colors.coral,
                         topLeft = Offset(x, (cursorY - segH).coerceAtLeast(0f)),
                         size = Size(barW, segH),
                         cornerRadius = radius
@@ -152,7 +151,7 @@ private fun SparklineLegendDot(color: Color, label: String) {
         Text(
             text = label,
             style = NullgateTextStyles.Caption,
-            color = NullgateTheme.colors.textMuted
+            color = NullgateTheme.colors.textSecondary
         )
     }
 }
