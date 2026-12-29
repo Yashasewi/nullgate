@@ -3,7 +3,9 @@ package dev.nullgate.app
 import android.app.Application
 import android.os.Build
 import dev.nullgate.app.data.FilterSyncWorker
+import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
+import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.vpn.NullgateVpnService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +31,15 @@ class NullgateApp : Application() {
                     runCatching { FilterSyncWorker.enqueueInitialIfMissing(applicationContext) }
                 }
             }
-            runCatching { FilterSyncWorker.schedulePeriodic(applicationContext) }
+            val savedConfig = PreferencesStore.readCrossProcessSnapshot(applicationContext) ?: NullgateConfig()
+            runCatching {
+                FilterSyncWorker.schedulePeriodic(
+                    context = applicationContext,
+                    interval = savedConfig.autoSyncInterval,
+                    wifiOnly = savedConfig.autoSyncWifiOnly,
+                    replaceExisting = false
+                )
+            }
         }
     }
 

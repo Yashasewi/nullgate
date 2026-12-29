@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.BuildConfig
+import dev.nullgate.app.data.AutoSyncInterval
 import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.ThemeMode
@@ -64,6 +65,7 @@ import dev.nullgate.app.ui.components.ForwardChevronIcon
 import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 private val TtlSteps = listOf(5, 15, 30, 60, 120, 300, 600, 1800, 3600)
@@ -119,6 +121,8 @@ fun SettingsScreen(
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleActivityLogging: (Boolean) -> Unit = {},
     onToggleStartOnBoot: (Boolean) -> Unit,
+    onSelectAutoSyncInterval: (AutoSyncInterval) -> Unit = {},
+    onToggleAutoSyncWifiOnly: (Boolean) -> Unit = {},
     onOpenApps: () -> Unit,
     onDomainTestInputChanged: (String) -> Unit,
     onRunDomainTest: () -> Unit,
@@ -156,6 +160,7 @@ fun SettingsScreen(
 
     LaunchedEffect(advancedExpanded) {
         if (advancedExpanded) {
+            delay(220L)
             listState.animateScrollToItem(index = 4)
         }
     }
@@ -402,7 +407,7 @@ fun SettingsScreen(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "Block response, cache timers, backup",
+                        text = "List updates, block response, backup",
                         style = NullgateTextStyles.Caption,
                         color = colors.textSecondary,
                         maxLines = 1,
@@ -421,6 +426,29 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .padding(top = 4.dp)
                 ) {
+                    // Automatic list update schedule & network preference
+                    Text(
+                        text = "List updates",
+                        style = NullgateTextStyles.SectionTitle,
+                        color = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    CalmSegmentedControl(
+                        options = AutoSyncInterval.entries,
+                        selected = config.autoSyncInterval,
+                        labelFor = { it.label },
+                        onSelect = onSelectAutoSyncInterval
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Update on Wi-Fi only",
+                        subtitle = "Automatic list refreshes wait for Wi-Fi",
+                        checked = config.autoSyncWifiOnly,
+                        onCheckedChange = onToggleAutoSyncWifiOnly
+                    )
+
+                    CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
+
                     SettingsToggleRow(
                         title = "Prevent encrypted DNS bypass",
                         subtitle = "Stops apps from skipping Nullgate",

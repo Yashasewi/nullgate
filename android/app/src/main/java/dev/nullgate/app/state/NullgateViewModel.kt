@@ -3,6 +3,7 @@ package dev.nullgate.app.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.nullgate.app.data.AppFilterMode
+import dev.nullgate.app.data.AutoSyncInterval
 import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.CustomRuleEntity
 import dev.nullgate.app.data.DbCompileMeta
@@ -50,6 +51,7 @@ class NullgateViewModel(
     private val database: NullgateDatabase? = null,
     private val onConfigApplied: ((config: NullgateConfig, rebuildTunnel: Boolean) -> Unit)? = null,
     private val onSyncRequested: ((mode: FilterSyncMode) -> Unit)? = null,
+    private val onSyncScheduleChanged: ((interval: AutoSyncInterval, wifiOnly: Boolean) -> Unit)? = null,
     private val onReadLiveStats: (() -> Pair<AnalyticsSnapshotDto?, DbCompileMeta?>)? = null,
     private val onLookupDomainNative: ((String) -> DomainLookupResultDto?)? = null,
     private val onSeedFilterLists: (suspend (NullgateDatabase) -> Unit)? = null,
@@ -272,7 +274,10 @@ class NullgateViewModel(
         compiledBytes: Long = 0L,
         stage: SyncStage = SyncStage.PREPARING,
         activeListId: Int? = null,
+        activeListIds: Set<Int> = emptySet(),
         activeListName: String? = null,
+        activeDownloadsCount: Int = 0,
+        downloadedBytes: Long = 0L,
         completedLists: Int = 0,
         totalLists: Int = 0,
         isCompileOnly: Boolean = false,
@@ -286,36 +291,49 @@ class NullgateViewModel(
                 val current = state.syncProgress
                 val nextProgress: SyncProgressState = when (stage) {
                     SyncStage.DOWNLOADING -> {
+                        val effectiveActiveIds = if (activeListIds.isNotEmpty()) {
+                            activeListIds
+                        } else {
+                            setOfNotNull(activeListId)
+                        }
+                        val effectiveActiveCount = activeDownloadsCount
+                            .coerceAtLeast(effectiveActiveIds.size)
                         val frac = if (totalLists > 0) {
-                            ((completedLists.toFloat() + 0.25f) / totalLists.toFloat()).coerceIn(0.08f, 0.85f)
+                            val activeWeight = effectiveActiveCount.coerceAtLeast(1) * 0.25f
+                            ((completedLists.toFloat() + activeWeight) / totalLists.toFloat()).coerceIn(0.08f, 0.85f)
                         } else {
                             null
                         }
                         val cleanName = activeListName?.takeIf { it.isNotBlank() }
                         val stepIndex = (completedLists + 1).coerceAtMost(totalLists.coerceAtLeast(1))
+                        val stepPart = if (totalLists > 1) "$stepIndex of $totalLists" else ""
+                        val bytesPart = if (downloadedBytes >= 1_024L) {
+                            SampleTelemetry.formatBytes(downloadedBytes)
+                        } else {
+                            ""
+                        }
+                        val detail = listOf(stepPart, bytesPart)
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" · ")
+                        val status = when {
+                            effectiveActiveCount > 1 -> "Downloading $effectiveActiveCount lists"
+                            cleanName != null -> "Downloading $cleanName"
+                            else -> "Downloading lists"
+                        }
                         SyncProgressState(
                             isSyncing = true,
                             stage = SyncStage.DOWNLOADING,
-                            statusText = if (cleanName != null) {
-                                "Downloading $cleanName"
-                            } else {
-                                "Downloading lists"
-                            },
-                            detailText = if (totalLists > 1) {
-                                "$stepIndex of $totalLists"
-                            } else {
-                                ""
-                            },
+                            statusText = status,
+                            detailText = detail,
                             progress = frac,
                             completedLists = completedLists,
                             totalLists = totalLists,
-                            activeListId = activeListId,
+                            activeListId = activeListId ?: effectiveActiveIds.firstOrNull(),
+                            activeListIds = effectiveActiveIds,
                             activeListName = cleanName,
-                            pendingListIds = if (activeListId != null) {
-                                current.pendingListIds + activeListId
-                            } else {
-                                current.pendingListIds
-                            },
+                            activeDownloadsCount = effectiveActiveCount,
+                            downloadedBytes = downloadedBytes,
+                            pendingListIds = current.pendingListIds + effectiveActiveIds,
                             isCompileOnly = false
                         )
                     }
@@ -333,7 +351,10 @@ class NullgateViewModel(
                         completedLists = completedLists,
                         totalLists = totalLists,
                         activeListId = null,
+                        activeListIds = emptySet(),
                         activeListName = null,
+                        activeDownloadsCount = 0,
+                        downloadedBytes = downloadedBytes.coerceAtLeast(current.downloadedBytes),
                         pendingListIds = current.pendingListIds,
                         isCompileOnly = isCompileOnly
                     )
@@ -347,7 +368,10 @@ class NullgateViewModel(
                         completedLists = completedLists,
                         totalLists = totalLists,
                         activeListId = null,
+                        activeListIds = emptySet(),
                         activeListName = null,
+                        activeDownloadsCount = 0,
+                        downloadedBytes = downloadedBytes.coerceAtLeast(current.downloadedBytes),
                         pendingListIds = current.pendingListIds,
                         isCompileOnly = isCompileOnly
                     )
@@ -1210,15 +1234,16 @@ class NullgateViewModel(
                 syncDebounceJob?.cancel()
                 pendingSyncMode = null
             }
+            val initialActiveLists = enabledLists.take(dev.nullgate.app.data.FilterSyncWorker.MAX_CONCURRENT_DOWNLOADS)
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(
                         isSyncing = true,
                         stage = if (firstList != null) SyncStage.DOWNLOADING else SyncStage.COMPILING,
-                        statusText = if (firstList != null) {
-                            "Downloading ${firstList.name}"
-                        } else {
-                            "Updating rules"
+                        statusText = when {
+                            initialActiveLists.size > 1 -> "Downloading ${initialActiveLists.size} lists"
+                            firstList != null -> "Downloading ${firstList.name}"
+                            else -> "Updating rules"
                         },
                         detailText = if (enabledLists.size > 1) {
                             "1 of ${enabledLists.size}"
@@ -1229,7 +1254,10 @@ class NullgateViewModel(
                         completedLists = 0,
                         totalLists = enabledLists.size,
                         activeListId = firstList?.id,
+                        activeListIds = initialActiveLists.map { l -> l.id }.toSet(),
                         activeListName = firstList?.name,
+                        activeDownloadsCount = initialActiveLists.size,
+                        downloadedBytes = 0L,
                         pendingListIds = enabledLists.map { l -> l.id }.toSet(),
                         isCompileOnly = enabledLists.isEmpty()
                     )
@@ -1509,6 +1537,20 @@ class NullgateViewModel(
         updateConfig { it.copy(startOnBoot = enabled) }
     }
 
+    fun setAutoSyncInterval(interval: AutoSyncInterval) {
+        if (_uiState.value.config.autoSyncInterval == interval) return
+        updateConfig { it.copy(autoSyncInterval = interval) }
+        val cfg = _uiState.value.config
+        onSyncScheduleChanged?.invoke(cfg.autoSyncInterval, cfg.autoSyncWifiOnly)
+    }
+
+    fun setAutoSyncWifiOnly(enabled: Boolean) {
+        if (_uiState.value.config.autoSyncWifiOnly == enabled) return
+        updateConfig { it.copy(autoSyncWifiOnly = enabled) }
+        val cfg = _uiState.value.config
+        onSyncScheduleChanged?.invoke(cfg.autoSyncInterval, cfg.autoSyncWifiOnly)
+    }
+
     fun exportConfigJson(): String = NullgateConfig.toJson(_uiState.value.config)
 
     fun importConfigJson(rawJson: String): Boolean {
@@ -1530,6 +1572,7 @@ class NullgateViewModel(
         }
         persistConfig(parsed)
         onConfigApplied?.invoke(parsed, true)
+        onSyncScheduleChanged?.invoke(parsed.autoSyncInterval, parsed.autoSyncWifiOnly)
         return true
     }
 
@@ -1560,7 +1603,7 @@ class NullgateViewModel(
             appendLine("DB: %,d rules · %s mmap · RSS %.1f MB".format(
                 s.dbRules, SampleTelemetry.formatBytes(s.dbMmapBytes), s.engineRssMb
             ))
-            append("PrivateDNSConflict=${s.privateDnsConflict} · BatteryRestricted=${s.batteryRestricted} · AppMode=${s.config.appFilterMode.name} · BypassedApps=${s.config.bypassedPackages.size} · AllowedApps=${s.config.allowedPackages.size}")
+            append("PrivateDNSConflict=${s.privateDnsConflict} · BatteryRestricted=${s.batteryRestricted} · AutoSync=${s.config.autoSyncInterval.name}(wifiOnly=${s.config.autoSyncWifiOnly}) · AppMode=${s.config.appFilterMode.name} · BypassedApps=${s.config.bypassedPackages.size} · AllowedApps=${s.config.allowedPackages.size}")
         }
     }
 

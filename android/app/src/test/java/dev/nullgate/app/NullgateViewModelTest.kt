@@ -1,6 +1,7 @@
 package dev.nullgate.app
 
 import dev.nullgate.app.data.AppFilterMode
+import dev.nullgate.app.data.AutoSyncInterval
 import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.FilterSyncMode
 import dev.nullgate.app.data.HourlyRollupEntity
@@ -706,5 +707,102 @@ class NullgateViewModelTest {
             notifyCompletion = true
         )
         assertTrue(vm.uiState.value.syncProgress.failedListIds.isEmpty())
+    }
+
+    @Test
+    fun autoSyncScheduleAndWifiConstraint_persistRoundTripAndNotifyScheduler() {
+        val scheduledEvents = mutableListOf<Pair<AutoSyncInterval, Boolean>>()
+        val vm = NullgateViewModel(
+            onSyncScheduleChanged = { interval, wifiOnly ->
+                scheduledEvents += interval to wifiOnly
+            },
+            autoStartClock = false
+        )
+
+        // Defaults match existing Wi-Fi-only daily schedule
+        assertEquals(AutoSyncInterval.DAILY, vm.uiState.value.config.autoSyncInterval)
+        assertTrue(vm.uiState.value.config.autoSyncWifiOnly)
+
+        // Changing interval and Wi-Fi constraint updates state and notifies WorkManager scheduler
+        vm.setAutoSyncInterval(AutoSyncInterval.THREE_DAYS)
+        vm.setAutoSyncWifiOnly(false)
+        assertEquals(AutoSyncInterval.THREE_DAYS, vm.uiState.value.config.autoSyncInterval)
+        assertFalse(vm.uiState.value.config.autoSyncWifiOnly)
+        assertEquals(
+            listOf(
+                AutoSyncInterval.THREE_DAYS to true,
+                AutoSyncInterval.THREE_DAYS to false
+            ),
+            scheduledEvents
+        )
+        assertTrue(vm.buildRedactedDiagnostics().contains("AutoSync=THREE_DAYS(wifiOnly=false)"))
+
+        // JSON export/import preserves schedule and reschedules on destination VM
+        val exported = vm.exportConfigJson()
+        val importedEvents = mutableListOf<Pair<AutoSyncInterval, Boolean>>()
+        val freshVm = NullgateViewModel(
+            onSyncScheduleChanged = { interval, wifiOnly ->
+                importedEvents += interval to wifiOnly
+            },
+            autoStartClock = false
+        )
+        assertTrue(freshVm.importConfigJson(exported))
+        assertEquals(AutoSyncInterval.THREE_DAYS, freshVm.uiState.value.config.autoSyncInterval)
+        assertFalse(freshVm.uiState.value.config.autoSyncWifiOnly)
+        assertEquals(listOf(AutoSyncInterval.THREE_DAYS to false), importedEvents)
+
+        // Legacy JSON missing autoSync keys safely defaults to DAILY + Wi-Fi only
+        val legacy = NullgateConfig.fromJson("""{"schemaVersion":1,"upstreamPreset":"QUAD9_DOH"}""").getOrThrow()
+        assertEquals(AutoSyncInterval.DAILY, legacy.autoSyncInterval)
+        assertTrue(legacy.autoSyncWifiOnly)
+    }
+
+    @Test
+    fun parallelDownloadProgress_formatsActiveCountAndLiveBytes() {
+        val vm = NullgateViewModel(autoStartClock = false)
+
+        // Single list with live downloaded bytes
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.DOWNLOADING,
+            activeListId = 0,
+            activeListIds = setOf(0),
+            activeListName = "OISD Big",
+            activeDownloadsCount = 1,
+            downloadedBytes = 1_572_864L, // 1.5 MB
+            completedLists = 0,
+            totalLists = 1
+        )
+        assertEquals("Downloading OISD Big", vm.uiState.value.syncProgress.statusText)
+        assertEquals("1.5 MB", vm.uiState.value.syncProgress.detailText)
+        assertEquals(setOf(0), vm.uiState.value.syncProgress.activeListIds)
+
+        // Parallel downloads (2 active of 3 total, 1 completed) with cumulative bytes
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.DOWNLOADING,
+            activeListId = 1,
+            activeListIds = setOf(1, 12),
+            activeListName = "StevenBlack",
+            activeDownloadsCount = 2,
+            downloadedBytes = 3_984_588L, // 3.8 MB
+            completedLists = 1,
+            totalLists = 3
+        )
+        assertEquals("Downloading 2 lists", vm.uiState.value.syncProgress.statusText)
+        assertEquals("2 of 3 · 3.8 MB", vm.uiState.value.syncProgress.detailText)
+        assertEquals(setOf(1, 12), vm.uiState.value.syncProgress.activeListIds)
+        assertEquals(2, vm.uiState.value.syncProgress.activeDownloadsCount)
+        assertEquals(3_984_588L, vm.uiState.value.syncProgress.downloadedBytes)
+
+        // Transitioning to compiling clears active list IDs cleanly
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.COMPILING,
+            completedLists = 3,
+            totalLists = 3
+        )
+        assertTrue(vm.uiState.value.syncProgress.activeListIds.isEmpty())
+        assertEquals(0, vm.uiState.value.syncProgress.activeDownloadsCount)
     }
 }

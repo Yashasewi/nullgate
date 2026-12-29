@@ -125,6 +125,14 @@ class MainActivity : ComponentActivity() {
                         onSyncRequested = { mode ->
                             FilterSyncWorker.enqueue(applicationContext, mode)
                         },
+                        onSyncScheduleChanged = { interval, wifiOnly ->
+                            FilterSyncWorker.schedulePeriodic(
+                                context = applicationContext,
+                                interval = interval,
+                                wifiOnly = wifiOnly,
+                                replaceExisting = true
+                            )
+                        },
                         onReadLiveStats = {
                             NullgateVpnService.readLiveStatsSnapshot(applicationContext) to
                                 FilterSyncWorker.readDbMeta(applicationContext)
@@ -278,7 +286,12 @@ class MainActivity : ComponentActivity() {
                                 }
                                 val listId = p.getInt(FilterSyncWorker.KEY_PROGRESS_LIST_ID, -1)
                                     .takeIf { it >= 0 }
+                                val activeIds = p.getIntArray(FilterSyncWorker.KEY_PROGRESS_ACTIVE_IDS)
+                                    ?.toSet()
+                                    .orEmpty()
                                 val listName = p.getString(FilterSyncWorker.KEY_PROGRESS_LIST_NAME)
+                                val activeCount = p.getInt(FilterSyncWorker.KEY_PROGRESS_ACTIVE_COUNT, 0)
+                                val downloadedBytes = p.getLong(FilterSyncWorker.KEY_PROGRESS_BYTES, 0L)
                                 val completed = p.getInt(FilterSyncWorker.KEY_PROGRESS_COMPLETED, 0)
                                 val total = p.getInt(FilterSyncWorker.KEY_PROGRESS_TOTAL, 0)
                                 val compileOnly = p.getBoolean(FilterSyncWorker.KEY_PROGRESS_COMPILE_ONLY, false)
@@ -286,7 +299,10 @@ class MainActivity : ComponentActivity() {
                                     isSyncing = true,
                                     stage = stage,
                                     activeListId = listId,
+                                    activeListIds = activeIds,
                                     activeListName = listName,
+                                    activeDownloadsCount = activeCount,
+                                    downloadedBytes = downloadedBytes,
                                     completedLists = completed,
                                     totalLists = total,
                                     isCompileOnly = compileOnly

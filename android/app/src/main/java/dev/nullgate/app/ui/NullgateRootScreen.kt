@@ -256,6 +256,8 @@ fun NullgateRootScreen(
                             onSelectThemeMode = { viewModel.setThemeMode(it) },
                             onToggleActivityLogging = { viewModel.setActivityLoggingEnabled(it) },
                             onToggleStartOnBoot = { viewModel.setStartOnBoot(it) },
+                            onSelectAutoSyncInterval = { viewModel.setAutoSyncInterval(it) },
+                            onToggleAutoSyncWifiOnly = { viewModel.setAutoSyncWifiOnly(it) },
                             onOpenApps = {
                                 viewModel.refreshInstalledApps()
                                 showApps = true

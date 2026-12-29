@@ -382,7 +382,8 @@ fun RulesScreen(
                                 }
                                 // Avoid triple-redundant "Downloading…" label during full-screen InitialDownloadState
                                 val isDownloadingThis = !isInitialDownload && sync.isSyncing &&
-                                    (sync.activeListId == list.id ||
+                                    (list.id in sync.activeListIds ||
+                                        sync.activeListId == list.id ||
                                         (list.id in sync.pendingListIds && list.lastSyncedMs == 0L))
                                 val hasListError = !isDownloadingThis && !sync.isSyncing &&
                                     list.enabled && list.id in sync.failedListIds
@@ -858,6 +859,14 @@ private fun InitialDownloadState(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (sync.detailText.isNotBlank()) {
+            Text(
+                text = sync.detailText,
+                style = NullgateTextStyles.CaptionTnum,
+                color = colors.textSecondary,
+                maxLines = 1
+            )
+        }
         Spacer(modifier = Modifier.height(2.dp))
         CalmProgressBar(
             progress = sync.progress,
