@@ -140,3 +140,22 @@ Measured head-to-head on the **exact same physical smartphone**, OS, 5G cellular
    - Restore `All except` + re-enable Chrome: restored full protection with `100%` blocking (`0.121 ms` blocked reply).
 5. **Pause (`15 min`) → Real Bypass → Resume:** Verified `tun0` torn down, ad domains resolved to live upstream IPs (`192.178.193.113`, `142.251.150.155`), and `Resume protection` restored `tun0` + blocking on the same `:vpn` PID.
 6. **Clean Disarm & Crash / ANR / R8 Audit:** **0** `FATAL EXCEPTION`, `AndroidRuntime`, `SIGSEGV`, `SIGABRT`, `ANR`, Rust `panicked at`, `NoSuchMethodError`, `ClassNotFoundException`, or `SerializationException` matches across the entire real-device session.
+
+---
+
+### `v0.3.0-alpha-r19` Follow-Up — Signed ARM64 Split, DoH/DoT Transport Pooling & Coalescing (Nothing Phone (2))
+
+Re-verified on the same physical **Nothing Phone (2)** (`AIN065`, Android 16, 5G Cellular, `1.1.1.1` ICMP RTT `28.7 ms` avg) using the official CI-signed **`v0.3.0-alpha-r19`** `arm64-v8a` split APK (`versionCode=5`, `CN=Nullgate` 4096-bit RSA V2/V3) upgraded seamlessly in-place over `v0.3.0-alpha-r17` (`4 → 5`, `428,940` rules preserved).
+
+| Metric (`v0.3.0-alpha-r19`, Signed `arm64-v8a`) | Measured Result | Delta vs Prior Nullgate / DNSNet |
+|---|---:|---|
+| **Signed `arm64-v8a` APK Size** | **3.37 MiB** (`3,532,740 B`) | **-39.5% vs universal (`5.57 MiB`) · 5.41× smaller than DNSNet (`18.22 MiB`)** |
+| **100-Query Stress Burst (50 blocked + 50 allowed)** | **13.92 s** (`100/100` ok, `0` leaks) | **`-29.5%` faster vs `19.73 s` · `46.9%` faster vs DNSNet (`26.22 s`)** |
+| **100-Query Burst `:vpn` CPU** | **230 ms** (`2.30 ms/q`, `1.65%` of 1 core) | **1.83× less CPU than DNSNet (`420 ms`)** |
+| **Eager TLS 1.3 Pre-Warming (`/proc/net/tcp`)** | **4 `ESTABLISHED` sockets** to `1.1.1.1:443` (`1.5 s` post-arm) | **0 socket churn** across `<15 s` hot `ping -n` probes (`sqlite.org` `75.7 ms` net DoH) |
+| **4× Parallel Coalescing (`python.org`)** | **4/4 identical IP** in **`10 ms` spread** (`346–366 ms` wall) | Single upstream DoH flight fanned out across 4 concurrent callers |
+| **Cached Allowed / Blocked Median** | **`47.5 ms`** cached · **`43.0 ms`** blocked (`5/5`, `0` leaks) | Matches ~`47 ms` `ping`/`netd` shell process floor |
+| **Cold 5G DoH `ping` Median (Set A)** | **`187.9 ms`** (`github.com` `104.6 ms` – `kernel.org` `257.0 ms`) | TLS handshakes eliminated; remaining latency is 5G RTT (`29 ms`) + upstream edge miss + `ping` reverse-PTR |
+| **Headless `:vpn` Total PSS (4 TLS workers + 428k mmap)** | **18.41 MiB** (`18,854 KB`, `4.13 MiB` Native Heap, **`0 KB` Graphics**) | **5.02× less RAM** than DNSNet (`92.33 MiB`), `+1.95 MiB` for 2× wider pre-warmed TLS worker pool |
+| **Signed Upgrade & Android 13+ Notification Prompt** | **PASS** (`4 → 5` in-place; non-blocking `POST_NOTIFICATIONS` dialog) | `tun0` already UP behind dialog; **0** crashes, ANRs, Rust panics, or R8 errors (`16/16` Rust + `34/34` Android tests) |
+
