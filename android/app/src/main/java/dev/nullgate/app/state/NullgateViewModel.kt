@@ -2,6 +2,7 @@ package dev.nullgate.app.state
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.AutoSyncInterval
 import dev.nullgate.app.data.BlockMode
@@ -11,8 +12,10 @@ import dev.nullgate.app.data.FilterListEntity
 import dev.nullgate.app.data.FilterSyncMode
 import dev.nullgate.app.data.HourlyRollupEntity
 import dev.nullgate.app.data.InstalledAppsSource
+import dev.nullgate.app.data.NullgateBackupCodec
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
+import dev.nullgate.app.data.ParsedNullgateBackup
 import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.SuggestedFilterCatalog
@@ -1553,27 +1556,175 @@ class NullgateViewModel(
 
     fun exportConfigJson(): String = NullgateConfig.toJson(_uiState.value.config)
 
-    fun importConfigJson(rawJson: String): Boolean {
+    fun exportFullBackupJson(): String {
+        val state = _uiState.value
+        return NullgateBackupCodec.encodeFullBackup(
+            config = state.config,
+            filterLists = state.filterLists,
+            customRules = state.customRules
+        )
+    }
+
+    fun suggestedBackupFilename(nowMs: Long = System.currentTimeMillis()): String {
+        val dateStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))
+        return "nullgate-backup-$dateStamp.json"
+    }
+
+    fun importConfigJson(rawJson: String): Boolean = importBackupJson(rawJson)
+
+    fun importBackupJson(rawJson: String): Boolean {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(transientMessage = "Paste valid Nullgate JSON first") }
+            _uiState.update { it.copy(transientMessage = "Select or paste a valid Nullgate backup first") }
             return false
         }
-        val result = NullgateConfig.fromJson(trimmed)
-        val parsed = result.getOrNull() ?: run {
-            _uiState.update { it.copy(transientMessage = "Invalid config JSON") }
+        val decoded = NullgateBackupCodec.decode(trimmed).getOrNull() ?: run {
+            _uiState.update { it.copy(transientMessage = "Invalid Nullgate backup file") }
             return false
         }
-        _uiState.update {
-            it.copy(
-                config = parsed,
-                transientMessage = "Imported Nullgate config"
-            ).syncAppBypassFlags()
+
+        when (decoded) {
+            is ParsedNullgateBackup.LegacyConfigOnly -> {
+                val parsed = decoded.config
+                _uiState.update {
+                    it.copy(
+                        config = parsed,
+                        transientMessage = "Imported Nullgate config"
+                    ).syncAppBypassFlags()
+                }
+                persistConfig(parsed)
+                onConfigApplied?.invoke(parsed, true)
+                onSyncScheduleChanged?.invoke(parsed.autoSyncInterval, parsed.autoSyncWifiOnly)
+                return true
+            }
+
+            is ParsedNullgateBackup.FullBundle -> {
+                val current = _uiState.value
+                val existingByUrl = current.filterLists.associateBy {
+                    SuggestedFilterCatalog.normalizedUrl(it.url)
+                }
+                val mergedLists = decoded.filterLists.map { restored ->
+                    val existing = existingByUrl[SuggestedFilterCatalog.normalizedUrl(restored.url)]
+                    if (existing != null && existing.id == restored.id) {
+                        restored.copy(
+                            ruleCount = existing.ruleCount,
+                            lastSyncedMs = existing.lastSyncedMs,
+                            etag = existing.etag,
+                            lastModified = existing.lastModified
+                        )
+                    } else {
+                        restored
+                    }
+                }
+                val restoredRules = if (database == null) {
+                    decoded.customRules.mapIndexed { idx, rule ->
+                        rule.copy(id = (idx + 1).toLong())
+                    }
+                } else {
+                    decoded.customRules
+                }
+                val removedListIds = current.filterLists
+                    .map { it.id }
+                    .toSet() - mergedLists.map { it.id }.toSet()
+
+                val enabledRestored = mergedLists.filter { it.enabled }
+                val needsDownload = enabledRestored.any { it.lastSyncedMs == 0L }
+                val nextSync = if (onSyncRequested != null && (enabledRestored.isNotEmpty() || restoredRules.isNotEmpty())) {
+                    if (needsDownload) {
+                        val firstMissing = enabledRestored.firstOrNull { it.lastSyncedMs == 0L }
+                        SyncProgressState(
+                            isSyncing = true,
+                            stage = SyncStage.DOWNLOADING,
+                            statusText = if (firstMissing != null) {
+                                "Downloading ${firstMissing.name}"
+                            } else {
+                                "Downloading lists"
+                            },
+                            detailText = "",
+                            progress = null,
+                            activeListId = firstMissing?.id,
+                            activeListName = firstMissing?.name,
+                            pendingListIds = enabledRestored.filter { it.lastSyncedMs == 0L }.map { it.id }.toSet(),
+                            isCompileOnly = false
+                        )
+                    } else {
+                        SyncProgressState(
+                            isSyncing = true,
+                            stage = SyncStage.COMPILING,
+                            statusText = "Updating rules",
+                            detailText = "",
+                            progress = null,
+                            isCompileOnly = true
+                        )
+                    }
+                } else {
+                    SyncProgressState(isSyncing = false)
+                }
+
+                val summaryMessage = buildRestoreSummary(
+                    listCount = mergedLists.size,
+                    ruleCount = restoredRules.size
+                )
+                val localRuleEstimate = estimateLocalRuleCount(mergedLists)
+
+                _uiState.update { state ->
+                    state.copy(
+                        config = decoded.config,
+                        filterLists = mergedLists,
+                        customRules = restoredRules,
+                        dbRules = if (database == null) localRuleEstimate else state.dbRules,
+                        dbMmapBytes = if (database == null) {
+                            (localRuleEstimate * 39L).coerceAtLeast(if (localRuleEstimate > 0L) 4096L else 0L)
+                        } else {
+                            state.dbMmapBytes
+                        },
+                        syncProgress = nextSync,
+                        pendingUndo = null,
+                        pendingUndoRemovedList = null,
+                        transientMessage = summaryMessage
+                    ).syncAppBypassFlags()
+                }
+
+                persistConfig(decoded.config)
+                onConfigApplied?.invoke(decoded.config, true)
+                onSyncScheduleChanged?.invoke(decoded.config.autoSyncInterval, decoded.config.autoSyncWifiOnly)
+
+                val syncMode = if (needsDownload) {
+                    FilterSyncMode.DOWNLOAD_MISSING
+                } else {
+                    FilterSyncMode.COMPILE_ONLY
+                }
+                if (database != null) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            database.withTransaction {
+                                database.filterListDao().clearAll()
+                                if (mergedLists.isNotEmpty()) {
+                                    database.filterListDao().upsertAll(mergedLists)
+                                }
+                                database.customRuleDao().clearAll()
+                                if (restoredRules.isNotEmpty()) {
+                                    database.customRuleDao().upsertAll(restoredRules)
+                                }
+                            }
+                        }
+                        removedListIds.forEach { oldId ->
+                            runCatching { onFilterListRemoved?.invoke(oldId) }
+                        }
+                        scheduleRuleRecompile(syncMode)
+                    }
+                } else {
+                    scheduleRuleRecompile(syncMode)
+                }
+                return true
+            }
         }
-        persistConfig(parsed)
-        onConfigApplied?.invoke(parsed, true)
-        onSyncScheduleChanged?.invoke(parsed.autoSyncInterval, parsed.autoSyncWifiOnly)
-        return true
+    }
+
+    private fun buildRestoreSummary(listCount: Int, ruleCount: Int): String {
+        val listPart = if (listCount == 1) "1 list" else "$listCount lists"
+        val rulePart = if (ruleCount == 1) "1 rule" else "$ruleCount rules"
+        return "Restored settings, $listPart, and $rulePart"
     }
 
     fun buildRedactedInsightsSummary(): String {

@@ -8,11 +8,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import dev.nullgate.app.data.AutoSyncInterval
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.SuggestedFilterCatalog
@@ -631,5 +634,78 @@ class ScreenshotCaptureTest {
         assertTrue(vm.uiState.value.config.autoSyncInterval == AutoSyncInterval.THREE_DAYS)
         assertTrue(!vm.uiState.value.config.autoSyncWifiOnly)
         assertTrue(scheduledEvents.last() == (AutoSyncInterval.THREE_DAYS to false))
+    }
+
+    @Test
+    fun settingsAdvanced_backupAndRestoreControlsAndScreenshot() {
+        var exportFileTapped = false
+        var importFileTapped = false
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.SETTINGS,
+                    onExportBackupFile = { exportFileTapped = true },
+                    onImportBackupFile = { importFileTapped = true }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Advanced").performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        // Scroll cleanly to the Backup and diagnostics section at the bottom of Settings -> Advanced
+        repeat(6) {
+            composeRule.onNode(hasScrollAction()).performTouchInput {
+                swipeUp(startY = bottom * 0.82f, endY = top + 60f)
+            }
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText("Backup and diagnostics").assertIsDisplayed()
+        composeRule.onNodeWithText("Includes settings, filter lists, and custom rules").assertIsDisplayed()
+        composeRule.onNodeWithText("Save backup").assertIsDisplayed()
+        composeRule.onNodeWithText("Restore file").assertIsDisplayed()
+        composeRule.onNodeWithText("Copy JSON").assertIsDisplayed()
+        composeRule.onNodeWithText("Paste JSON").assertIsDisplayed()
+
+        val decorView: View = composeRule.activity.window.decorView
+        val width = decorView.width.coerceAtLeast(1080)
+        val height = decorView.height.coerceAtLeast(2400)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnUiThread {
+            val canvas = Canvas(bitmap)
+            decorView.draw(canvas)
+        }
+        val outFile = File(screenshotDir(), "12-settings-backup-dark.png")
+        FileOutputStream(outFile).use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        bitmap.recycle()
+        assertTrue("Screenshot missing: ${outFile.absolutePath}", outFile.exists())
+
+        composeRule.onNodeWithText("Save backup").performClick()
+        composeRule.onNodeWithText("Restore file").performClick()
+        composeRule.onNodeWithText("Paste JSON").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(exportFileTapped)
+        assertTrue(importFileTapped)
+        composeRule.onNodeWithText("Apply backup").assertIsDisplayed()
     }
 }

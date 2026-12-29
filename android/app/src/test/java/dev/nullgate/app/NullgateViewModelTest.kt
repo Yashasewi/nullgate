@@ -6,8 +6,10 @@ import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.FilterSyncMode
 import dev.nullgate.app.data.HourlyRollupEntity
 import dev.nullgate.app.data.InstalledAppRecord
+import dev.nullgate.app.data.NullgateBackupCodec
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
+import dev.nullgate.app.data.ParsedNullgateBackup
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.SuggestedFilterCatalog
 import dev.nullgate.app.data.SuggestedListCategory
@@ -804,5 +806,125 @@ class NullgateViewModelTest {
         )
         assertTrue(vm.uiState.value.syncProgress.activeListIds.isEmpty())
         assertEquals(0, vm.uiState.value.syncProgress.activeDownloadsCount)
+    }
+
+    @Test
+    fun fullBackupBundleRoundTrip_restoresSettingsListsAndCustomRules() {
+        val sourceVm = NullgateViewModel(
+            initialState = NullgateUiState(
+                customRules = emptyList(),
+                filterLists = NullgateDatabase.DEFAULT_FILTER_LISTS
+            ),
+            autoStartClock = false
+        )
+        sourceVm.selectUpstreamPreset(UpstreamPreset.QUAD9_DOH)
+        sourceVm.selectBlockMode(BlockMode.NXDOMAIN)
+        sourceVm.setStartOnBoot(true)
+        sourceVm.setAutoSyncInterval(AutoSyncInterval.WEEKLY)
+        sourceVm.setAutoSyncWifiOnly(false)
+        sourceVm.toggleAppProtection("org.thoughtcrime.securesms")
+        sourceVm.addSuggestedFilterList(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM)
+        sourceVm.addCustomFilterList("Work List", "https://lists.example.org/work.txt")
+        sourceVm.toggleFilterList(SuggestedFilterCatalog.OISD_BIG.id) // disable OISD Big
+        sourceVm.addCustomRule("api.partner.example", action = "allow", wildcard = false)
+        sourceVm.addCustomRule("*.ads.example", action = "deny", wildcard = true)
+
+        val backupJson = sourceVm.exportFullBackupJson()
+        assertTrue(backupJson.contains("\"nullgate-backup\""))
+        assertFalse(backupJson.contains("doubleclick.net")) // query history is never exported
+
+        var rebuilds = 0
+        val scheduledEvents = mutableListOf<Pair<AutoSyncInterval, Boolean>>()
+        val targetVm = NullgateViewModel(
+            initialState = NullgateUiState(
+                customRules = emptyList(),
+                filterLists = NullgateDatabase.DEFAULT_FILTER_LISTS
+            ),
+            onConfigApplied = { _, rebuild -> if (rebuild) rebuilds++ },
+            onSyncScheduleChanged = { interval, wifiOnly -> scheduledEvents += interval to wifiOnly },
+            autoStartClock = false
+        )
+
+        assertTrue(targetVm.importBackupJson(backupJson))
+        assertEquals(1, rebuilds)
+        assertEquals(listOf(AutoSyncInterval.WEEKLY to false), scheduledEvents)
+
+        val state = targetVm.uiState.value
+        assertEquals(UpstreamPreset.QUAD9_DOH, state.config.upstreamPreset)
+        assertEquals(BlockMode.NXDOMAIN, state.config.blockMode)
+        assertTrue(state.config.startOnBoot)
+        assertEquals(AutoSyncInterval.WEEKLY, state.config.autoSyncInterval)
+        assertFalse(state.config.autoSyncWifiOnly)
+        assertTrue("org.thoughtcrime.securesms" in state.config.bypassedPackages)
+
+        assertEquals(3, state.filterLists.size)
+        assertFalse(state.filterLists.first { it.id == SuggestedFilterCatalog.OISD_BIG.id }.enabled)
+        assertTrue(state.filterLists.first { it.id == SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id }.enabled)
+        val restoredCustom = state.filterLists.first { it.isCustom }
+        assertEquals("Work List", restoredCustom.name)
+        assertEquals("https://lists.example.org/work.txt", restoredCustom.url)
+
+        assertEquals(2, state.customRules.size)
+        assertTrue(state.customRules.any { it.domain == "api.partner.example" && it.action == "allow" && !it.wildcard })
+        assertTrue(state.customRules.any { it.domain == "ads.example" && it.action == "deny" && it.wildcard })
+        assertEquals("Restored settings, 3 lists, and 2 rules", state.transientMessage)
+
+        val filename = targetVm.suggestedBackupFilename(1_735_689_600_000L) // 2025-01-01 UTC
+        assertTrue(filename.startsWith("nullgate-backup-"))
+        assertTrue(filename.endsWith(".json"))
+    }
+
+    @Test
+    fun backupDecoder_handlesLegacyConfigSanitizesUrlsAndRejectsUnrelatedJson() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.addSuggestedFilterList(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM)
+        val originalLists = vm.uiState.value.filterLists
+        val originalRules = vm.uiState.value.customRules
+
+        // Legacy raw NullgateConfig JSON preserves existing lists & rules
+        val legacyJson = NullgateConfig.toJson(NullgateConfig(upstreamPreset = UpstreamPreset.ADGUARD_DOH))
+        assertTrue(NullgateBackupCodec.decode(legacyJson).getOrThrow() is ParsedNullgateBackup.LegacyConfigOnly)
+        assertTrue(vm.importBackupJson(legacyJson))
+        assertEquals(UpstreamPreset.ADGUARD_DOH, vm.uiState.value.config.upstreamPreset)
+        assertEquals(originalLists, vm.uiState.value.filterLists)
+        assertEquals(originalRules, vm.uiState.value.customRules)
+
+        // Sanitizes unsafe URLs, duplicates, invalid rule actions, and out-of-range TTLs
+        val dirtyBundle = """
+            {
+              "format": "nullgate-backup",
+              "bundleVersion": 1,
+              "config": { "blockTtlSec": 999999, "pauseDurationMinutes": 9999 },
+              "filterLists": [
+                { "id": 100, "name": "Insecure", "url": "http://insecure.example/hosts.txt", "enabled": true, "isCustom": true },
+                { "id": 101, "name": "FileUri", "url": "file:///etc/hosts", "enabled": true, "isCustom": true },
+                { "id": 999, "name": "OISD Copy", "url": "https://big.oisd.nl/domainswild/", "enabled": true, "isCustom": true },
+                { "id": 102, "name": "Dup OISD", "url": "https://BIG.OISD.NL/domainswild", "enabled": false, "isCustom": true }
+              ],
+              "customRules": [
+                { "domain": "*.TRACKER.Example.com", "action": "DENY", "wildcard": false },
+                { "domain": "tracker.example.com", "action": "allow", "wildcard": false },
+                { "domain": "bad.example", "action": "drop", "wildcard": false },
+                { "domain": "localhost", "action": "deny", "wildcard": false }
+              ]
+            }
+        """.trimIndent()
+        val parsed = NullgateBackupCodec.decode(dirtyBundle).getOrThrow() as ParsedNullgateBackup.FullBundle
+        assertEquals(3600, parsed.config.blockTtlSec)
+        assertEquals(480, parsed.config.pauseDurationMinutes)
+        assertEquals(1, parsed.filterLists.size)
+        assertEquals(SuggestedFilterCatalog.OISD_BIG.id, parsed.filterLists.single().id)
+        assertFalse(parsed.filterLists.single().isCustom)
+        assertEquals(1, parsed.customRules.size)
+        assertEquals("tracker.example.com", parsed.customRules.single().domain)
+        assertEquals("deny", parsed.customRules.single().action)
+        assertTrue(parsed.customRules.single().wildcard)
+
+        // Unrelated JSON objects & arrays are rejected without modifying current config
+        assertTrue(NullgateBackupCodec.decode("""{"hello": "world"}""").isFailure)
+        assertTrue(NullgateBackupCodec.decode("{}").isFailure)
+        assertTrue(NullgateBackupCodec.decode("[]").isFailure)
+        assertFalse(vm.importBackupJson("""{"hello": "world"}"""))
+        assertEquals(UpstreamPreset.ADGUARD_DOH, vm.uiState.value.config.upstreamPreset)
     }
 }

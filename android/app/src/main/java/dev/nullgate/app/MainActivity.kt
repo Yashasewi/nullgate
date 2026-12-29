@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -30,6 +31,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import dev.nullgate.app.data.FilterSyncWorker
+import dev.nullgate.app.data.NullgateBackupBundle
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.PackageManagerAppsSource
@@ -45,9 +47,12 @@ import dev.nullgate.app.vpn.DomainLookupResultDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.NullgateVpnService
 import dev.nullgate.app.vpn.SystemTrustChecks
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -95,6 +100,22 @@ class MainActivity : ComponentActivity() {
         } else {
             viewModel.dismissPreVpnDisclosure()
             viewModel.showMessage("VPN permission declined")
+        }
+    }
+
+    private val exportBackupFileLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null && ::viewModel.isInitialized) {
+            writeBackupToUri(uri, viewModel.exportFullBackupJson())
+        }
+    }
+
+    private val importBackupFileLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && ::viewModel.isInitialized) {
+            readAndImportBackupFromUri(uri)
         }
     }
 
@@ -222,6 +243,22 @@ class MainActivity : ComponentActivity() {
                     onCopyText = { label, text ->
                         copyToClipboard(label, text)
                         viewModel.showMessage("Copied $label")
+                    },
+                    onExportBackupFile = {
+                        runCatching {
+                            exportBackupFileLauncher.launch(viewModel.suggestedBackupFilename())
+                        }.onFailure {
+                            viewModel.showMessage("No file picker available")
+                        }
+                    },
+                    onImportBackupFile = {
+                        runCatching {
+                            importBackupFileLauncher.launch(
+                                arrayOf("application/json", "text/plain", "*/*")
+                            )
+                        }.onFailure {
+                            viewModel.showMessage("No file picker available")
+                        }
                     }
                 )
             }
@@ -504,5 +541,57 @@ class MainActivity : ComponentActivity() {
     private fun copyToClipboard(label: String, text: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    private fun writeBackupToUri(uri: Uri, backupJson: String) {
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = contentResolver.openOutputStream(uri, "wt")
+                        ?: contentResolver.openOutputStream(uri)
+                        ?: return@runCatching false
+                    out.use { stream ->
+                        stream.write(backupJson.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            if (::viewModel.isInitialized) {
+                viewModel.showMessage(
+                    if (saved) "Saved Nullgate backup file" else "Couldn't save backup file"
+                )
+            }
+        }
+    }
+
+    private fun readAndImportBackupFromUri(uri: Uri) {
+        lifecycleScope.launch {
+            val content = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(8192)
+                        val out = ByteArrayOutputStream()
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            total += read
+                            if (total > NullgateBackupBundle.MAX_BACKUP_BYTES) {
+                                return@runCatching null
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }
+                }.getOrNull()
+            }
+            if (!::viewModel.isInitialized) return@launch
+            if (content == null) {
+                viewModel.showMessage("Backup file is unreadable or too large")
+            } else {
+                viewModel.importBackupJson(content)
+            }
+        }
     }
 }

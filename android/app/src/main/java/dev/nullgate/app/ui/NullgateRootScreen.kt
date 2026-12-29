@@ -81,7 +81,11 @@ fun NullgateRootScreen(
     onOpenBatterySettings: () -> Unit = {},
     onCopyText: (label: String, text: String) -> Unit = { label, _ ->
         viewModel.showMessage("Copied $label")
-    }
+    },
+    onExportBackupFile: () -> Unit = {
+        viewModel.showMessage("Saved Nullgate backup file")
+    },
+    onImportBackupFile: () -> Unit = {}
 ) {
     val colors = NullgateTheme.colors
     var currentTab by remember(initialDestination) { mutableStateOf(initialDestination) }
@@ -264,11 +268,13 @@ fun NullgateRootScreen(
                             },
                             onDomainTestInputChanged = { viewModel.setDomainTestInput(it) },
                             onRunDomainTest = { viewModel.testDomainLookup() },
+                            onExportBackupFile = onExportBackupFile,
+                            onImportBackupFile = onImportBackupFile,
                             onExportConfig = {
-                                onCopyText("Nullgate JSON config", viewModel.exportConfigJson())
+                                onCopyText("Nullgate backup JSON", viewModel.exportFullBackupJson())
                             },
                             onImportConfig = { rawJson ->
-                                viewModel.importConfigJson(rawJson)
+                                viewModel.importBackupJson(rawJson)
                             },
                             onCopyDiagnostics = {
                                 onCopyText("redacted diagnostics", viewModel.buildRedactedDiagnostics())

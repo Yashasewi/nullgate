@@ -118,6 +118,9 @@ interface FilterListDao {
     @Query("DELETE FROM filter_lists WHERE id = :id AND isCustom = 1")
     suspend fun deleteCustom(id: Int)
 
+    @Query("DELETE FROM filter_lists")
+    suspend fun clearAll()
+
     @Query("SELECT COUNT(*) FROM filter_lists")
     suspend fun count(): Int
 }
@@ -133,9 +136,15 @@ interface CustomRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(rule: CustomRuleEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rules: List<CustomRuleEntity>)
+
     @Query("DELETE FROM custom_rules WHERE domain = :domain")
     suspend fun deleteByDomain(domain: String)
 
     @Query("DELETE FROM custom_rules WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM custom_rules")
+    suspend fun clearAll()
 }
