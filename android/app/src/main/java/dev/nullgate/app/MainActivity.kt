@@ -298,6 +298,10 @@ class MainActivity : ComponentActivity() {
                                 val bytes = info.outputData.getLong(FilterSyncWorker.KEY_COMPILED_BYTES, 0L)
                                 val failures = info.outputData.getInt(FilterSyncWorker.KEY_DOWNLOAD_FAILURES, 0)
                                 val failedListName = info.outputData.getString(FilterSyncWorker.KEY_FAILED_LIST_NAME)
+                                val failedListIds = info.outputData
+                                    .getIntArray(FilterSyncWorker.KEY_FAILED_LIST_IDS)
+                                    ?.toSet()
+                                    .orEmpty()
                                 viewModel.onWorkSyncStateChanged(
                                     isSyncing = false,
                                     succeeded = true,
@@ -305,6 +309,7 @@ class MainActivity : ComponentActivity() {
                                     compiledBytes = bytes,
                                     downloadFailures = failures,
                                     failedListName = failedListName,
+                                    failedListIds = failedListIds,
                                     notifyCompletion = wasActive
                                 )
                             }
@@ -417,7 +422,8 @@ class MainActivity : ComponentActivity() {
     private fun refreshTrustChecks() {
         val privateDns = SystemTrustChecks.checkPrivateDns(this)
         val batteryRestricted = SystemTrustChecks.isBatteryRestricted(this)
-        viewModel.updateSystemTrustStatus(privateDns, batteryRestricted)
+        val captivePortal = SystemTrustChecks.isCaptivePortalDetected(this)
+        viewModel.updateSystemTrustStatus(privateDns, batteryRestricted, captivePortal)
     }
 
     private fun notifyUiPresence(active: Boolean, forceNotificationRefresh: Boolean = false) {

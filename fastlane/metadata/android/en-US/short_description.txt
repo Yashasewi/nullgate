@@ -1,0 +1,1 @@
+Ultra-low-RAM on-device DNS ad & tracker blocker powered by Rust.

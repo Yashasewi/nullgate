@@ -291,10 +291,11 @@ class ScreenshotCaptureTest {
 
     @Test
     fun capture09_rulesSyncingDark() {
+        val recentSyncMs = System.currentTimeMillis() - 18L * 60_000L
         val lists = listOf(
-            SuggestedFilterCatalog.OISD_BIG.toEntity(enabled = true).copy(ruleCount = 220_418, lastSyncedMs = 1_700_000_000_000L),
+            SuggestedFilterCatalog.OISD_BIG.toEntity(enabled = true).copy(ruleCount = 220_418, lastSyncedMs = recentSyncMs),
             SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.toEntity(enabled = true).copy(ruleCount = 0, lastSyncedMs = 0L),
-            SuggestedFilterCatalog.STEVEN_BLACK.toEntity(enabled = false).copy(ruleCount = 85_210, lastSyncedMs = 1_700_000_000_000L)
+            SuggestedFilterCatalog.STEVEN_BLACK.toEntity(enabled = false).copy(ruleCount = 85_210, lastSyncedMs = recentSyncMs)
         )
         val vm = NullgateViewModel(
             initialState = NullgateUiState(
@@ -337,6 +338,7 @@ class ScreenshotCaptureTest {
 
         composeRule.onNodeWithText("Downloading HaGeZi Threat Intelligence").assertIsDisplayed()
         composeRule.onNodeWithText("2 of 2").assertIsDisplayed()
+        composeRule.onNodeWithText("220,418 domains · 18m ago").assertIsDisplayed()
         composeRule.onNodeWithText("Protection level").assertDoesNotExist()
 
         val decorView: View = composeRule.activity.window.decorView
@@ -451,5 +453,112 @@ class ScreenshotCaptureTest {
         composeRule.onNodeWithText("Setting up").assertIsDisplayed()
         composeRule.onNodeWithText("Downloading OISD Big").assertIsDisplayed()
         composeRule.onNodeWithText("Protected").assertDoesNotExist()
+    }
+
+    @Test
+    fun activityScreen_clearConfirmationAndPausedLoggingEmptyState() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true,
+                    activityLoggingEnabled = false
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.ACTIVITY
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Activity log is paused").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear activity log").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Clear activity log?").assertIsDisplayed()
+        composeRule.onNode(hasText("Clear") and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(vm.uiState.value.queries.isEmpty())
+        composeRule.onNodeWithText("Resume logging").assertIsDisplayed()
+        composeRule.onNodeWithText("Resume logging").performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.config.activityLoggingEnabled)
+    }
+
+    @Test
+    fun homeScreen_captivePortalShowsCalmSignInNotice() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                captivePortalDetected = true,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.HOME
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Wi-Fi sign-in required").assertIsDisplayed()
+        composeRule.onNodeWithText("Pause now").performClick()
+        composeRule.waitForIdle()
+        assertTrue(vm.uiState.value.gateStatus == GateStatus.PAUSED)
+    }
+
+    @Test
+    fun rulesScreen_perListFailedDownloadShowsRetryAction() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                dbRules = 219_794L,
+                syncProgress = SyncProgressState(
+                    isSyncing = false,
+                    failedListIds = setOf(SuggestedFilterCatalog.OISD_BIG.id),
+                    lastError = "Couldn't download OISD Big"
+                ),
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.LISTS
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Download failed").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry download").assertIsDisplayed()
     }
 }

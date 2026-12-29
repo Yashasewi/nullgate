@@ -20,19 +20,27 @@ class NullgateTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        if (isLocked) {
+            unlockAndRun { handleTileClick() }
+        } else {
+            handleTileClick()
+        }
+    }
+
+    private fun handleTileClick() {
         val state = readCurrentState()
         when (state) {
             NullgateVpnService.STATE_ARMED -> {
                 val stopIntent = Intent(this, NullgateVpnService::class.java)
                     .setAction(NullgateVpnService.ACTION_STOP)
-                startService(stopIntent)
+                runCatching { startService(stopIntent) }
                 updateTile(Tile.STATE_INACTIVE, "Off")
             }
             NullgateVpnService.STATE_PAUSED -> {
                 val resumeIntent = Intent(this, NullgateVpnService::class.java)
                     .setAction(NullgateVpnService.ACTION_RESUME)
-                startForegroundServiceCompat(resumeIntent)
-                updateTile(Tile.STATE_ACTIVE, "Armed")
+                runCatching { startForegroundServiceCompat(resumeIntent) }
+                updateTile(Tile.STATE_ACTIVE, "Protected")
             }
             else -> {
                 val prepareIntent = VpnService.prepare(this)
@@ -55,8 +63,8 @@ class NullgateTileService : TileService() {
                 } else {
                     val startIntent = Intent(this, NullgateVpnService::class.java)
                         .setAction(NullgateVpnService.ACTION_START)
-                    startForegroundServiceCompat(startIntent)
-                    updateTile(Tile.STATE_ACTIVE, "Armed")
+                    runCatching { startForegroundServiceCompat(startIntent) }
+                    updateTile(Tile.STATE_ACTIVE, "Protected")
                 }
             }
         }
@@ -64,7 +72,7 @@ class NullgateTileService : TileService() {
 
     private fun refreshTile() {
         when (readCurrentState()) {
-            NullgateVpnService.STATE_ARMED -> updateTile(Tile.STATE_ACTIVE, "Armed")
+            NullgateVpnService.STATE_ARMED -> updateTile(Tile.STATE_ACTIVE, "Protected")
             NullgateVpnService.STATE_PAUSED -> updateTile(Tile.STATE_INACTIVE, "Paused")
             else -> updateTile(Tile.STATE_INACTIVE, "Off")
         }

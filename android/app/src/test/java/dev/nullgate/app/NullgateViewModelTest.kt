@@ -658,4 +658,53 @@ class NullgateViewModelTest {
         assertTrue(res!!.blocked)
         assertEquals("custom rule", res.listName)
     }
+
+    @Test
+    fun clearActivityLogPauseLoggingCaptivePortalAndPerListFailedIds() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        assertTrue(vm.uiState.value.queries.isNotEmpty())
+        assertTrue(vm.uiState.value.config.activityLoggingEnabled)
+
+        // Pause activity logging and verify JSON round-trip preserves it
+        vm.setActivityLoggingEnabled(false)
+        assertFalse(vm.uiState.value.config.activityLoggingEnabled)
+        val restored = NullgateConfig.fromJson(vm.exportConfigJson()).getOrThrow()
+        assertFalse(restored.activityLoggingEnabled)
+
+        // Clear activity log empties queries and top blocked domains immediately
+        vm.clearActivityLog()
+        assertTrue(vm.uiState.value.queries.isEmpty())
+        assertTrue(vm.uiState.value.topBlockedDomains.isEmpty())
+        assertEquals("Cleared activity log", vm.uiState.value.transientMessage)
+
+        // Captive portal status surfaces via updateSystemTrustStatus
+        vm.updateSystemTrustStatus(
+            privateDns = PrivateDnsStatus(mode = "off", specifier = null, isConflict = false),
+            batteryRestricted = false,
+            captivePortal = true
+        )
+        assertTrue(vm.uiState.value.captivePortalDetected)
+
+        // Per-list failedListIds track failing list IDs and clear on full success
+        vm.onWorkSyncStateChanged(
+            isSyncing = false,
+            succeeded = true,
+            compiledRules = 219_794,
+            downloadFailures = 1,
+            failedListName = "HaGeZi Threat Intelligence",
+            failedListIds = setOf(12),
+            notifyCompletion = true
+        )
+        assertEquals(setOf(12), vm.uiState.value.syncProgress.failedListIds)
+
+        vm.onWorkSyncStateChanged(
+            isSyncing = false,
+            succeeded = true,
+            compiledRules = 399_000,
+            downloadFailures = 0,
+            failedListIds = emptySet(),
+            notifyCompletion = true
+        )
+        assertTrue(vm.uiState.value.syncProgress.failedListIds.isEmpty())
+    }
 }

@@ -1,6 +1,6 @@
 # Nullgate
 
-**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine, kernel-level per-app split tunneling, and a calm minimal Jetpack Compose UI (`v0.3.0-alpha`).**
+**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine, kernel-level per-app split tunneling, and a calm minimal Jetpack Compose UI (`v0.3.0-beta`).**
 
 Nullgate filters ads, trackers, and telemetry locally on your Android device using a DNS-only `VpnService` — **zero cloud servers, zero telemetry, zero remote logs, and zero root required.**
 
@@ -15,7 +15,7 @@ Nullgate filters ads, trackers, and telemetry locally on your Android device usi
   <img src="docs/screenshots/04-activity-dark.png" width="23%" alt="Live Activity & 1-Tap Override" />
 </p>
 <p align="center">
-  <img src="docs/screenshots/05-rules-dark.png" width="23%" alt="Lists & Protection Levels" />
+  <img src="docs/screenshots/05-rules-dark.png" width="23%" alt="Lists & Suggested Catalog" />
   <img src="docs/screenshots/06-insights-dark.png" width="23%" alt="Today's Summary & 24-Hour Activity" />
   <img src="docs/screenshots/07-settings-dark.png" width="23%" alt="Settings, DNS Providers & App Exceptions" />
   <img src="docs/screenshots/08-apps-dark.png" width="23%" alt="Per-App Split Tunnel (All Except / Only Selected)" />
@@ -36,19 +36,21 @@ Nullgate splits filtering and presentation into two strictly isolated processes:
    - **Real per-app split tunneling (zero extra `:vpn` overhead):** Enforces per-app rules directly in Android's kernel routing table via `VpnService.Builder.addDisallowedApplication()` / `addAllowedApplication()` while remaining 100% DNS-only. Supports independent **`All except`** (bypass) and **`Only selected`** (allowlist) rule sets, always excludes `dev.nullgate.app`, syncs cleanly across processes via atomic config snapshots, and applies rule changes live via warm-engine `tun0` rebuild (`ACTION_REBUILD_TUN`) without tearing down `.ngdb` mmap or the DNS cache.
    - **Encrypted upstreams & Android 15/16 readiness:** Built-in DNS-over-HTTPS (RFC 8484) and DNS-over-TLS (RFC 7858) via `rustls` + `ring`, TCP/53 fallback, fast TCP/853 DoT `RST` so apps never stall, and `0x4000` (16 KiB) ELF page alignment for modern Android 15/16 devices.
 
-2. **Isolated Calm Minimal UI (`android/`, Kotlin + Jetpack Compose, `v0.3.0-alpha`):**
+2. **Isolated Calm Minimal UI (`android/`, Kotlin + Jetpack Compose, `v0.3.0-beta`):**
    - Runs in a **separate OS process** from `:vpn` so closing the UI reclaims 100% of UI memory (including the bounded `LruCache(64)` app-icon cache) while protection continues silently in the background.
-   - Built with pure Jetpack Compose Canvas vector geometry (zero Lottie, zero GPU blur shaders, zero 60fps idle animations): Quiet Obsidian (`#121218`) & Paper Mist (`#FAFAFC`) canvases, `0.5.dp` hairlines, **DM Sans** typography with tabular numerals (`tnum`), WCAG AA contrast, 4 bottom tabs (`Home`, `Activity`, `Lists`, `Settings`), dedicated `Today's summary` and `Apps` screens, central 144 dp Shield Power Dial, 1-tap `Pause for 15 min`, 1-tap `Allow` / `Block` + Undo, and plain-English Android Private DNS recovery.
+   - Built with pure Jetpack Compose Canvas vector geometry (zero Lottie, zero GPU blur shaders, zero 60fps idle animations): Quiet Obsidian (`#121218`) & Paper Mist (`#FAFAFC`) canvases, `0.5.dp` hairlines, **DM Sans** typography with tabular numerals (`tnum`), WCAG AA contrast, 4 bottom tabs (`Home`, `Activity`, `Lists`, `Settings`), dedicated `Today's summary` and `Apps` screens, central 144 dp Shield Power Dial, 1-tap `Pause for 15 min`, 1-tap `Allow` / `Block` + Undo, optional activity-log pause & instant clear, per-list sync freshness & inline retry, and plain-English Android Private DNS & captive-portal recovery.
 
 ---
 
 ## Download & Verify
 
-Pre-built, R8-minified, signed Android APKs are published automatically on [GitHub Releases](https://github.com/Yashasewi/nullgate/releases/latest):
+Pre-built, R8-minified, signed Android APKs are published automatically on [GitHub Releases](https://github.com/Yashasewi/nullgate/releases/latest) (compatible with **[Obtainium](https://github.com/ImranR98/Obtainium)** and prepared with **F-Droid** reproducible-build metadata under `fastlane/metadata/android/`):
 
 - **`nullgate-*-arm64-v8a.apk`** *(Recommended for modern Android phones)* — smallest download, 16 KiB ELF-aligned for Android 15/16.
 - **`nullgate-*-universal.apk`** — supports both `arm64-v8a` and `x86_64`.
 - **`SHA256SUMS.txt`** — SHA-256 checksums for every published APK.
+
+**Install & auto-update via Obtainium:** add `https://github.com/Yashasewi/nullgate` in Obtainium and filter APK assets with `arm64-v8a\.apk$` (or `universal\.apk$`). All APKs omit Google Play's encrypted `dependenciesInfo` signing block (`includeInApk = false`) for clean F-Droid verification.
 
 **Official Release Signing Certificate (SHA-256):**
 ```text
@@ -130,7 +132,7 @@ nullgate/
 
 ### Prerequisites
 - **Rust** (`rustup target add aarch64-linux-android x86_64-linux-android`)
-- **Android SDK** (API 35) + **Android NDK r27+** + **JDK 17**
+- **Android SDK** (API 36) + **Android NDK r27+** + **JDK 17**
 
 ### 1. Run Rust unit & security regression tests (13 tests)
 ```bash
@@ -143,7 +145,7 @@ cargo test --workspace
 ./scripts/build-native.sh "arm64-v8a x86_64"
 ```
 
-### 3. Run Android unit/Compose tests (34 tests) & build R8 Release APKs
+### 3. Run Android unit/Compose tests (50 tests) & build R8 Release APKs
 ```bash
 cd android
 ./gradlew testDebugUnitTest assembleRelease

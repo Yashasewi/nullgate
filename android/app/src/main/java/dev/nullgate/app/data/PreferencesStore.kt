@@ -162,6 +162,7 @@ data class NullgateConfig(
     val fastRejectDot853: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val privacyBlur: Boolean = false,
+    val activityLoggingEnabled: Boolean = true,
     val firstRunBannerDismissed: Boolean = false,
     val batteryBannerDismissedUntilMs: Long = 0L,
     val pauseDurationMinutes: Int = 15,
@@ -249,6 +250,7 @@ class PreferencesStore(private val context: Context) {
         val FAST_REJECT_DOT_853 = booleanPreferencesKey("fast_reject_dot_853")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PRIVACY_BLUR = booleanPreferencesKey("privacy_blur")
+        val ACTIVITY_LOGGING_ENABLED = booleanPreferencesKey("activity_logging_enabled")
         val FIRST_RUN_DISMISSED = booleanPreferencesKey("first_run_dismissed")
         val BATTERY_BANNER_DISMISSED_UNTIL = longPreferencesKey("battery_banner_dismissed_until_ms")
         val PAUSE_DURATION_MIN = intPreferencesKey("pause_duration_min")
@@ -282,6 +284,7 @@ class PreferencesStore(private val context: Context) {
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.DARK,
             privacyBlur = prefs[Keys.PRIVACY_BLUR] ?: false,
+            activityLoggingEnabled = prefs[Keys.ACTIVITY_LOGGING_ENABLED] ?: true,
             firstRunBannerDismissed = prefs[Keys.FIRST_RUN_DISMISSED] ?: false,
             batteryBannerDismissedUntilMs = prefs[Keys.BATTERY_BANNER_DISMISSED_UNTIL] ?: 0L,
             pauseDurationMinutes = prefs[Keys.PAUSE_DURATION_MIN] ?: 15,
@@ -319,6 +322,7 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.FAST_REJECT_DOT_853] = config.fastRejectDot853
             prefs[Keys.THEME_MODE] = config.themeMode.name
             prefs[Keys.PRIVACY_BLUR] = config.privacyBlur
+            prefs[Keys.ACTIVITY_LOGGING_ENABLED] = config.activityLoggingEnabled
             prefs[Keys.FIRST_RUN_DISMISSED] = config.firstRunBannerDismissed
             prefs[Keys.BATTERY_BANNER_DISMISSED_UNTIL] = config.batteryBannerDismissedUntilMs
             prefs[Keys.PAUSE_DURATION_MIN] = config.pauseDurationMinutes

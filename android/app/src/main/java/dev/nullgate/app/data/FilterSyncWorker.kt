@@ -85,6 +85,7 @@ class FilterSyncWorker(
         val now = System.currentTimeMillis()
         var downloadSuccessCount = 0
         val failedListNames = mutableListOf<String>()
+        val failedListIds = mutableListOf<Int>()
 
         val downloadTargetIds = enabledLists
             .filter { list ->
@@ -133,6 +134,7 @@ class FilterSyncWorker(
                     filterDao.update(updated)
                 } else {
                     failedListNames += list.name
+                    failedListIds += list.id
                     Log.w(TAG, "Failed downloading list ${list.name} (${list.url})")
                 }
             }
@@ -234,7 +236,8 @@ class FilterSyncWorker(
                 KEY_COMPILED_BYTES to compiled.fileBytes,
                 KEY_COMPILE_MS to compiled.compileMs,
                 KEY_DOWNLOAD_FAILURES to failedListNames.size,
-                KEY_FAILED_LIST_NAME to (failedListNames.firstOrNull() ?: "")
+                KEY_FAILED_LIST_NAME to (failedListNames.firstOrNull() ?: ""),
+                KEY_FAILED_LIST_IDS to failedListIds.toIntArray()
             )
         )
     }
@@ -364,6 +367,7 @@ class FilterSyncWorker(
         const val KEY_COMPILE_MS = "compile_ms"
         const val KEY_DOWNLOAD_FAILURES = "download_failures"
         const val KEY_FAILED_LIST_NAME = "failed_list_name"
+        const val KEY_FAILED_LIST_IDS = "failed_list_ids"
 
         const val KEY_PROGRESS_STAGE = "progress_stage"
         const val KEY_PROGRESS_LIST_ID = "progress_list_id"

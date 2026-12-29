@@ -84,6 +84,9 @@ interface HourlyRollupDao {
 
     @Query("DELETE FROM hourly_rollup WHERE hourEpoch < :cutoffHourEpoch")
     suspend fun trimOlderThan(cutoffHourEpoch: Long)
+
+    @Query("DELETE FROM hourly_rollup")
+    suspend fun clearAll()
 }
 
 @Dao

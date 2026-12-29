@@ -375,3 +375,73 @@ fun SyncRefreshIcon(
         )
     }
 }
+
+@Composable
+fun TrashGlyphIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 18.dp
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val sw = 1.6.dp.toPx()
+        // Top lid bar
+        drawLine(
+            color = tint,
+            start = Offset(this.size.width * 0.16f, this.size.height * 0.26f),
+            end = Offset(this.size.width * 0.84f, this.size.height * 0.26f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        // Lid handle
+        val handle = Path().apply {
+            moveTo(this@Canvas.size.width * 0.37f, this@Canvas.size.height * 0.26f)
+            lineTo(this@Canvas.size.width * 0.40f, this@Canvas.size.height * 0.14f)
+            lineTo(this@Canvas.size.width * 0.60f, this@Canvas.size.height * 0.14f)
+            lineTo(this@Canvas.size.width * 0.63f, this@Canvas.size.height * 0.26f)
+        }
+        drawPath(
+            path = handle,
+            color = tint,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Tapered bin body
+        val body = Path().apply {
+            moveTo(this@Canvas.size.width * 0.24f, this@Canvas.size.height * 0.28f)
+            lineTo(this@Canvas.size.width * 0.29f, this@Canvas.size.height * 0.84f)
+            quadraticTo(
+                this@Canvas.size.width * 0.30f,
+                this@Canvas.size.height * 0.88f,
+                this@Canvas.size.width * 0.35f,
+                this@Canvas.size.height * 0.88f
+            )
+            lineTo(this@Canvas.size.width * 0.65f, this@Canvas.size.height * 0.88f)
+            quadraticTo(
+                this@Canvas.size.width * 0.70f,
+                this@Canvas.size.height * 0.88f,
+                this@Canvas.size.width * 0.71f,
+                this@Canvas.size.height * 0.84f
+            )
+            lineTo(this@Canvas.size.width * 0.76f, this@Canvas.size.height * 0.28f)
+        }
+        drawPath(
+            path = body,
+            color = tint,
+            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Two quiet vertical slats
+        drawLine(
+            color = tint,
+            start = Offset(this.size.width * 0.42f, this.size.height * 0.43f),
+            end = Offset(this.size.width * 0.43f, this.size.height * 0.72f),
+            strokeWidth = sw * 0.9f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(this.size.width * 0.58f, this.size.height * 0.43f),
+            end = Offset(this.size.width * 0.57f, this.size.height * 0.72f),
+            strokeWidth = sw * 0.9f,
+            cap = StrokeCap.Round
+        )
+    }
+}

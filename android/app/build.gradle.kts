@@ -8,16 +8,22 @@ plugins {
 
 android {
     namespace = "dev.nullgate.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.nullgate.app"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.0-alpha"
+        targetSdk = 36
+        versionCode = 8
+        versionName = "0.3.0-beta"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Omit Google Play encrypted dependency metadata for F-Droid & reproducible builds
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     val releaseKeystorePath = System.getenv("NULLGATE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }

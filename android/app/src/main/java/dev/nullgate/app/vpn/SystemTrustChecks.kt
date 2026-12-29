@@ -2,6 +2,8 @@ package dev.nullgate.app.vpn
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
@@ -43,6 +45,29 @@ object SystemTrustChecks {
         return try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm != null) !pm.isIgnoringBatteryOptimizations(context.packageName) else false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Checks whether any active non-VPN network is currently gated behind a hotel/airport
+     * Wi-Fi captive portal sign-in page.
+     */
+    fun isCaptivePortalDetected(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            if (activeCaps != null && activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) {
+                return true
+            }
+            @Suppress("DEPRECATION")
+            cm.allNetworks.any { network ->
+                val caps = cm.getNetworkCapabilities(network) ?: return@any false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+            }
         } catch (_: Exception) {
             false
         }

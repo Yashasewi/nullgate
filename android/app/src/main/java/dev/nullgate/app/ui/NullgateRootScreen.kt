@@ -222,7 +222,9 @@ fun NullgateRootScreen(
                             onSearchChanged = { viewModel.setActivitySearch(it) },
                             onFilterSelected = { viewModel.setActivityFilter(it) },
                             onTogglePrivacyBlur = { viewModel.togglePrivacyBlur() },
-                            onToggleDomainOverride = { viewModel.toggleDomainOverride(it) }
+                            onToggleDomainOverride = { viewModel.toggleDomainOverride(it) },
+                            onClearActivityLog = { viewModel.clearActivityLog() },
+                            onResumeActivityLogging = { viewModel.setActivityLoggingEnabled(true) }
                         )
 
                         NullgateDestination.LISTS -> RulesScreen(
@@ -252,6 +254,7 @@ fun NullgateRootScreen(
                             onCacheServeStaleChanged = { viewModel.setCacheServeStale(it) },
                             onFlushCache = onFlushCache,
                             onSelectThemeMode = { viewModel.setThemeMode(it) },
+                            onToggleActivityLogging = { viewModel.setActivityLoggingEnabled(it) },
                             onToggleStartOnBoot = { viewModel.setStartOnBoot(it) },
                             onOpenApps = {
                                 viewModel.refreshInstalledApps()

@@ -113,6 +113,7 @@ data class SyncProgressState(
     val activeListId: Int? = null,
     val activeListName: String? = null,
     val pendingListIds: Set<Int> = emptySet(),
+    val failedListIds: Set<Int> = emptySet(),
     val isCompileOnly: Boolean = false,
     val lastError: String? = null
 )
@@ -128,6 +129,7 @@ data class NullgateUiState(
     val privateDnsConflict: Boolean = false,
     val privateDnsSpecifier: String? = null,
     val batteryRestricted: Boolean = false,
+    val captivePortalDetected: Boolean = false,
     val upstreamDegraded: Boolean = false,
     val upstreamErrorMessage: String? = null,
 

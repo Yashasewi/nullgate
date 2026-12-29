@@ -73,13 +73,15 @@
                 android:value="true" />
         </service>
 
-        <!-- Opt-in Start on Boot receiver -->
+        <!-- Opt-in Start on Boot & post-update recovery receiver -->
         <receiver
             android:name=".vpn.BootReceiver"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

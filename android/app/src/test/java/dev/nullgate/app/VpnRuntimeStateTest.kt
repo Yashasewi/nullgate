@@ -174,6 +174,17 @@ class VpnRuntimeStateTest {
         assertNotEquals(baseline, conflict)
         assertTrue(conflict.text.contains("Private DNS"))
 
+        val captivePortal = resolveNotificationContent(
+            paused = false,
+            resumeEpochMs = 0L,
+            blockedToday = 42L,
+            privateDnsConflict = false,
+            nowMs = 1_005_000L,
+            captivePortal = true
+        )
+        assertNotEquals(baseline, captivePortal)
+        assertTrue(captivePortal.text.contains("Wi-Fi sign-in"))
+
         val paused = resolveNotificationContent(
             paused = true,
             resumeEpochMs = 1_900_000L,

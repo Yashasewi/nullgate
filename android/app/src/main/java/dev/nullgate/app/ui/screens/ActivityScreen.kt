@@ -1,6 +1,8 @@
 package dev.nullgate.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,14 +42,17 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.ActivityFilter
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.QueryItem
 import dev.nullgate.app.ui.components.CalmHairline
+import dev.nullgate.app.ui.components.CalmPillButton
 import dev.nullgate.app.ui.components.DomainActionRow
 import dev.nullgate.app.ui.components.PrivacyEyeIcon
 import dev.nullgate.app.ui.components.SearchGlyphIcon
+import dev.nullgate.app.ui.components.TrashGlyphIcon
 import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
@@ -64,6 +70,8 @@ fun ActivityScreen(
     onFilterSelected: (ActivityFilter) -> Unit,
     onTogglePrivacyBlur: () -> Unit,
     onToggleDomainOverride: (QueryItem) -> Unit,
+    onClearActivityLog: () -> Unit = {},
+    onResumeActivityLogging: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
@@ -72,6 +80,7 @@ fun ActivityScreen(
         state.groupedFilteredQueries
     }
     var expandedItemId by remember { mutableStateOf<Long?>(null) }
+    var showClearConfirm by remember { mutableStateOf(false) }
     val providerName = state.config.activeProviderName()
 
     Column(
@@ -79,7 +88,7 @@ fun ActivityScreen(
             .fillMaxSize()
             .background(colors.canvas)
     ) {
-        // Plain heading + quiet >= 48dp Blur icon button
+        // Plain heading + quiet >= 48dp Clear & Blur icon buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -93,30 +102,118 @@ fun ActivityScreen(
                 color = colors.textPrimary
             )
 
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .semantics {
-                        contentDescription = if (state.config.privacyBlur) {
-                            "Show domains"
-                        } else {
-                            "Blur domains"
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (state.queries.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = "Clear activity log" }
+                            .clickable(role = Role.Button) { showClearConfirm = !showClearConfirm },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(if (showClearConfirm) colors.surfaceElevated else colors.surfaceSubtle),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            TrashGlyphIcon(
+                                tint = if (showClearConfirm) colors.coral else colors.textSecondary
+                            )
                         }
                     }
-                    .clickable(role = Role.Button, onClick = onTogglePrivacyBlur),
-                contentAlignment = Alignment.Center
-            ) {
+                }
+
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (state.config.privacyBlur) colors.surfaceElevated else colors.surfaceSubtle),
+                        .semantics {
+                            contentDescription = if (state.config.privacyBlur) {
+                                "Show domains"
+                            } else {
+                                "Blur domains"
+                            }
+                        }
+                        .clickable(role = Role.Button, onClick = onTogglePrivacyBlur),
                     contentAlignment = Alignment.Center
                 ) {
-                    PrivacyEyeIcon(
-                        blurred = state.config.privacyBlur,
-                        tint = if (state.config.privacyBlur) colors.textPrimary else colors.textSecondary
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (state.config.privacyBlur) colors.surfaceElevated else colors.surfaceSubtle),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PrivacyEyeIcon(
+                            blurred = state.config.privacyBlur,
+                            tint = if (state.config.privacyBlur) colors.textPrimary else colors.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Calm inline confirmation for clearing on-device activity log
+        AnimatedVisibility(visible = showClearConfirm && state.queries.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
+                    .clip(NullgateRadii.NoticeShape)
+                    .background(colors.surfaceSubtle)
+                    .border(1.dp, colors.divider, NullgateRadii.NoticeShape)
+                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Clear activity log?",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "Deletes saved domain history on this device.",
+                        style = NullgateTextStyles.Caption,
+                        color = colors.textSecondary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { showClearConfirm = false }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.textSecondary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) {
+                            showClearConfirm = false
+                            expandedItemId = null
+                            onClearActivityLog()
+                        }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Clear",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.coral
                     )
                 }
             }
@@ -218,6 +315,40 @@ fun ActivityScreen(
             }
         }
 
+        if (!state.config.activityLoggingEnabled && state.queries.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
+                    .clip(NullgateRadii.NoticeShape)
+                    .background(colors.surfaceSubtle)
+                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Activity log is paused",
+                    style = NullgateTextStyles.Caption,
+                    color = colors.textSecondary,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClick = onResumeActivityLogging)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Resume",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.emerald
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
         CalmHairline(modifier = Modifier.padding(horizontal = 24.dp))
 
@@ -233,6 +364,19 @@ fun ActivityScreen(
             ) {
                 if (grouped.isEmpty()) {
                     item {
+                        val isUnfilteredEmpty = state.queries.isEmpty() && state.activitySearch.isBlank()
+                        val isPausedEmpty = isUnfilteredEmpty && !state.config.activityLoggingEnabled
+                        val emptyTitle = when {
+                            isPausedEmpty -> "Activity log is paused"
+                            isUnfilteredEmpty -> "No activity yet"
+                            else -> "No matching activity"
+                        }
+                        val emptySubtitle = when {
+                            isPausedEmpty -> "New domains aren't being saved on this device."
+                            isUnfilteredEmpty ->
+                                "Recent DNS lookups will appear here while protection is on."
+                            else -> "Try a different search or filter."
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -240,16 +384,31 @@ fun ActivityScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "No matching activity",
+                                text = emptyTitle,
                                 style = NullgateTextStyles.RowTitleStrong,
-                                color = colors.textPrimary
+                                color = colors.textPrimary,
+                                textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Try a different search or filter.",
+                                text = emptySubtitle,
                                 style = NullgateTextStyles.Caption,
-                                color = colors.textSecondary
+                                color = colors.textSecondary,
+                                textAlign = TextAlign.Center
                             )
+                            if (isPausedEmpty) {
+                                Spacer(modifier = Modifier.height(18.dp))
+                                CalmPillButton(
+                                    text = "Resume logging",
+                                    onClick = onResumeActivityLogging,
+                                    containerColor = colors.surfaceSubtle,
+                                    borderColor = colors.divider,
+                                    contentColor = colors.textPrimary,
+                                    height = 48.dp,
+                                    horizontalPadding = 22.dp,
+                                    textStyle = NullgateTextStyles.ButtonSmall
+                                )
+                            }
                         }
                     }
                 } else {

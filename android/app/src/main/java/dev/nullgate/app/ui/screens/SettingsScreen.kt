@@ -117,6 +117,7 @@ fun SettingsScreen(
     onCacheServeStaleChanged: (Int) -> Unit,
     onFlushCache: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onToggleActivityLogging: (Boolean) -> Unit = {},
     onToggleStartOnBoot: (Boolean) -> Unit,
     onOpenApps: () -> Unit,
     onDomainTestInputChanged: (String) -> Unit,
@@ -318,6 +319,15 @@ fun SettingsScreen(
                 subtitle = "Faster replies, less battery",
                 checked = config.cacheEnabled,
                 onCheckedChange = onToggleCacheEnabled
+            )
+
+            CalmHairline()
+
+            SettingsToggleRow(
+                title = "Record activity log",
+                subtitle = "Save recent domains on-device for 1-tap rules",
+                checked = config.activityLoggingEnabled,
+                onCheckedChange = onToggleActivityLogging
             )
 
             CalmHairline()

@@ -62,7 +62,10 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val hasCriticalAlert = state.privateDnsConflict || state.upstreamDegraded
+    val showCaptivePortalBanner = state.captivePortalDetected &&
+        state.gateStatus == GateStatus.ARMED &&
+        !state.privateDnsConflict
+    val hasCriticalAlert = state.privateDnsConflict || state.upstreamDegraded || showCaptivePortalBanner
     val showBatteryBanner = state.isBatteryBannerVisible
     val hasEnabledLists = state.filterLists.any { it.enabled }
     val listsPreparing = state.gateStatus == GateStatus.ARMED && !state.hasActiveRules && state.syncProgress.isSyncing
@@ -358,6 +361,17 @@ fun HomeScreen(
                             actionLabel = "Switch DNS provider",
                             primaryAction = !state.privateDnsConflict,
                             onAction = onSwitchFallbackUpstream
+                        )
+                    }
+
+                    if (showCaptivePortalBanner) {
+                        CalmNoticeSurface(
+                            title = "Wi-Fi sign-in required",
+                            body = "This network has a login page. Pause briefly if the sign-in screen won't load.",
+                            tone = NoticeTone.AMBER,
+                            actionLabel = "Pause now",
+                            primaryAction = !state.privateDnsConflict && !state.upstreamDegraded,
+                            onAction = { onPauseDurationSelected(15) }
                         )
                     }
 

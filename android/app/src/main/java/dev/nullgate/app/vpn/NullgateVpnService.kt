@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -72,7 +73,8 @@ internal fun resolveNotificationContent(
     resumeEpochMs: Long,
     blockedToday: Long,
     privateDnsConflict: Boolean,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    captivePortal: Boolean = false
 ): NotificationContent {
     val title = if (paused) "Nullgate paused" else "Nullgate armed · Local DNS"
     val text = if (paused) {
@@ -85,6 +87,7 @@ internal fun resolveNotificationContent(
     } else {
         when {
             privateDnsConflict -> "Private DNS conflict detected · Tap to fix"
+            captivePortal -> "Wi-Fi sign-in needed · Tap Pause 15m"
             blockedToday > 0L -> "%,d blocked · 100%% on-device".format(blockedToday)
             else -> "Filtering on-device · Zero remote VPN"
         }
@@ -173,6 +176,12 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
     @Volatile
     private var lastPostedNotification: NotificationContent? = null
 
+    @Volatile
+    private var activityLoggingEnabled: Boolean = true
+
+    @Volatile
+    private var lastBlockedTodayCount: Long = 0L
+
     private var analyticsJob: Job? = null
     private var pauseTimerJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -255,6 +264,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 }
                 serviceScope.launch {
                     val config = resolveConfig(intent)
+                    activityLoggingEnabled = config.activityLoggingEnabled
                     if (isRunning.get() && !isPaused.get()) {
                         val nextPlan = planSplitTunnel(config, packageName)
                         if (nextPlan != appliedSplitPlan) {
@@ -374,9 +384,11 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         pauseResumeEpochMs = 0L
 
         val config = explicitConfig ?: resolveConfig(null)
+        activityLoggingEnabled = config.activityLoggingEnabled
         val initialBlocked24h = runCatching {
             database.queryLogDao().getCountsSince(System.currentTimeMillis() - 86_400_000L).blockedCount
         }.getOrDefault(0L)
+        lastBlockedTodayCount = initialBlocked24h
         startForegroundCompat(
             currentNotificationContent(
                 paused = false,
@@ -425,6 +437,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
      * [engineHandle] (mmap `.ngdb` + LRU DNS cache + analytics) warm in memory.
      */
     private suspend fun rebuildTunnel(config: NullgateConfig) = tunnelMutex.withLock {
+        activityLoggingEnabled = config.activityLoggingEnabled
         var handle = engineHandle.get()
         if (!isRunning.get() || isPaused.get() || handle == 0L) return@withLock
 
@@ -601,6 +614,8 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
             }
+            // Track Android's active default network seamlessly across Wi-Fi <-> Cellular handoffs
+            builder.setUnderlyingNetworks(null)
 
             when (plan) {
                 is SplitTunnelPlan.DisallowApps -> {
@@ -642,26 +657,79 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val req = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var lastNetwork: Network? = null
+            private var lastTransportBits: Int = 0
+            private var lastLinkSignature: String? = null
+            private var lastCaptivePortal: Boolean = false
 
-            override fun onAvailable(network: Network) {
-                if (lastNetwork != null && lastNetwork != network) {
-                    val handle = engineHandle.get()
-                    if (handle != 0L) {
-                        NativeBridge.onNetworkChanged(handle)
-                    }
-                }
-                lastNetwork = network
+            private fun transportBits(caps: NetworkCapabilities?): Int {
+                if (caps == null) return 0
+                var bits = 0
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) bits = bits or 1
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) bits = bits or 2
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) bits = bits or 4
+                return bits
             }
 
-            override fun onLost(network: Network) {
+            private fun notifyNetworkHandoff() {
                 val handle = engineHandle.get()
                 if (handle != 0L) {
                     NativeBridge.onNetworkChanged(handle)
                 }
+            }
+
+            override fun onAvailable(network: Network) {
+                if (lastNetwork != null && lastNetwork != network) {
+                    notifyNetworkHandoff()
+                }
+                lastNetwork = network
+                lastLinkSignature = null
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val bits = transportBits(networkCapabilities)
+                if (lastTransportBits != 0 && bits != 0 && bits != lastTransportBits) {
+                    notifyNetworkHandoff()
+                }
+                if (bits != 0) {
+                    lastTransportBits = bits
+                }
+                val isCaptive = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+                if (isCaptive != lastCaptivePortal) {
+                    lastCaptivePortal = isCaptive
+                    if (isRunning.get() && !isPaused.get()) {
+                        serviceScope.launch {
+                            postNotificationIfChanged(
+                                paused = false,
+                                resumeEpochMs = 0L,
+                                blockedToday = lastBlockedTodayCount
+                            )
+                        }
+                    }
+                }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                val sig = linkProperties.linkAddresses
+                    .mapNotNull { it.address?.hostAddress }
+                    .sorted()
+                    .joinToString(",")
+                if (lastLinkSignature != null && sig != lastLinkSignature) {
+                    notifyNetworkHandoff()
+                }
+                lastLinkSignature = sig
+            }
+
+            override fun onLost(network: Network) {
+                if (network == lastNetwork) {
+                    lastNetwork = null
+                    lastLinkSignature = null
+                }
+                notifyNetworkHandoff()
             }
         }
         networkCallback = callback
@@ -719,7 +787,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             snapshot.copy(processRssKib = reportedMemKib, events = emptyList())
         )
 
-        if (snapshot.events.isNotEmpty()) {
+        if (activityLoggingEnabled && snapshot.events.isNotEmpty()) {
             val entities = snapshot.events.map { evt ->
                 QueryLogEntity(
                     timestampMs = evt.tsMs,
@@ -757,6 +825,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             database.queryLogDao().getCountsSince(System.currentTimeMillis() - 86_400_000L).blockedCount
         }.getOrDefault(0L)
         val notificationBlockedToday = maxOf(snapshot.blockedQueries, persistedBlocked24h)
+        lastBlockedTodayCount = notificationBlockedToday
 
         postNotificationIfChanged(
             paused = isPaused.get(),
@@ -772,11 +841,13 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         blockedToday: Long
     ): NotificationContent {
         val privateDnsConflict = !paused && SystemTrustChecks.checkPrivateDns(this).isConflict
+        val captivePortal = !paused && SystemTrustChecks.isCaptivePortalDetected(this)
         return resolveNotificationContent(
             paused = paused,
             resumeEpochMs = resumeEpochMs,
             blockedToday = blockedToday,
-            privateDnsConflict = privateDnsConflict
+            privateDnsConflict = privateDnsConflict,
+            captivePortal = captivePortal
         )
     }
 

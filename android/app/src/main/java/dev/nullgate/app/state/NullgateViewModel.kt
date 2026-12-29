@@ -278,6 +278,7 @@ class NullgateViewModel(
         isCompileOnly: Boolean = false,
         downloadFailures: Int = 0,
         failedListName: String? = null,
+        failedListIds: Set<Int> = emptySet(),
         notifyCompletion: Boolean = true
     ) {
         if (isSyncing) {
@@ -397,7 +398,11 @@ class NullgateViewModel(
                 val suppressToastForUndo = !hasDownloadFailure &&
                     (it.pendingUndo != null || it.pendingUndoRemovedList != null)
                 it.copy(
-                    syncProgress = SyncProgressState(isSyncing = false, lastError = errorText),
+                    syncProgress = SyncProgressState(
+                        isSyncing = false,
+                        failedListIds = if (hasDownloadFailure) failedListIds else emptySet(),
+                        lastError = errorText
+                    ),
                     dbRules = compiledRules.toLong(),
                     dbMmapBytes = if (compiledBytes > 0L) compiledBytes else it.dbMmapBytes,
                     lastSyncLabel = if (notifyCompletion && !hasDownloadFailure) "Updated just now" else it.lastSyncLabel,
@@ -407,9 +412,13 @@ class NullgateViewModel(
             refreshLiveTelemetry()
         } else if (failed) {
             _uiState.update {
+                val effectiveFailedIds = failedListIds.ifEmpty {
+                    it.filterLists.filter { list -> list.enabled }.map { list -> list.id }.toSet()
+                }
                 it.copy(
                     syncProgress = SyncProgressState(
                         isSyncing = false,
+                        failedListIds = effectiveFailedIds,
                         lastError = "Couldn't download filter lists"
                     ),
                     transientMessage = if (notifyCompletion) {
@@ -421,7 +430,13 @@ class NullgateViewModel(
             }
         } else {
             _uiState.update {
-                it.copy(syncProgress = SyncProgressState(isSyncing = false, lastError = it.syncProgress.lastError))
+                it.copy(
+                    syncProgress = SyncProgressState(
+                        isSyncing = false,
+                        failedListIds = it.syncProgress.failedListIds,
+                        lastError = it.syncProgress.lastError
+                    )
+                )
             }
         }
     }
@@ -621,13 +636,15 @@ class NullgateViewModel(
 
     fun updateSystemTrustStatus(
         privateDns: PrivateDnsStatus,
-        batteryRestricted: Boolean
+        batteryRestricted: Boolean,
+        captivePortal: Boolean = false
     ) {
         _uiState.update {
             it.copy(
                 privateDnsConflict = privateDns.isConflict,
                 privateDnsSpecifier = privateDns.specifier,
-                batteryRestricted = batteryRestricted
+                batteryRestricted = batteryRestricted,
+                captivePortalDetected = captivePortal
             )
         }
     }
@@ -671,6 +688,27 @@ class NullgateViewModel(
 
     fun togglePrivacyBlur() {
         updateConfig { it.copy(privacyBlur = !it.privacyBlur) }
+    }
+
+    fun setActivityLoggingEnabled(enabled: Boolean) {
+        updateConfig { it.copy(activityLoggingEnabled = enabled) }
+    }
+
+    fun clearActivityLog() {
+        refreshTelemetryJob?.cancel()
+        _uiState.update {
+            it.copy(
+                queries = emptyList(),
+                topBlockedDomains = emptyList(),
+                pendingUndo = null,
+                transientMessage = "Cleared activity log"
+            )
+        }
+        database?.let { db ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { db.queryLogDao().clearAll() }
+            }
+        }
     }
 
     /**

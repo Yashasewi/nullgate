@@ -1,0 +1,10 @@
+Nullgate blocks ads, trackers, and telemetry locally on your Android device using a DNS-only VpnService — no root, no remote VPN server, no account, and zero telemetry.
+
+Key features:
+• Ultra-low-memory Rust .ngdb mmap engine running in an isolated :vpn background process (~16 MiB PSS) so closing the UI reclaims 100% of UI memory.
+• Encrypted upstream DNS (Cloudflare, Quad9, AdGuard, or any custom DoH / DoT server) with a built-in on-device TTL cache to save battery.
+• Curated filter lists (OISD Big by default, plus optional HaGeZi, StevenBlack, telemetry, and security lists downloaded only when you add them) and custom allow/block rules.
+• Real kernel-level per-app split tunneling (All except / Only selected) with warm tunnel rebuilds.
+• Calm minimal Jetpack Compose interface with Quiet Obsidian Dark & Paper Mist Light themes, 1-tap Activity overrides with Undo, optional Activity logging pause & instant clear, Quick Settings tile, and Android Private DNS / captive-portal recovery.
+
+100% open-source (Apache-2.0) with zero analytics or tracking SDKs.

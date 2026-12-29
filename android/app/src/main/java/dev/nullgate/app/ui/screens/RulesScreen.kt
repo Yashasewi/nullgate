@@ -384,12 +384,16 @@ fun RulesScreen(
                                 val isDownloadingThis = !isInitialDownload && sync.isSyncing &&
                                     (sync.activeListId == list.id ||
                                         (list.id in sync.pendingListIds && list.lastSyncedMs == 0L))
+                                val hasListError = !isDownloadingThis && !sync.isSyncing &&
+                                    list.enabled && list.id in sync.failedListIds
 
                                 YourFilterListRow(
                                     list = list,
                                     isDownloading = isDownloadingThis,
+                                    hasError = hasListError,
                                     onToggle = { onToggleFilterList(list.id) },
-                                    onRemove = { onRemoveFilterList(list.id) }
+                                    onRemove = { onRemoveFilterList(list.id) },
+                                    onRetry = onSyncNow
                                 )
                             }
                         }
@@ -869,10 +873,29 @@ private fun InitialDownloadState(
 private fun YourFilterListRow(
     list: FilterListEntity,
     isDownloading: Boolean,
+    hasError: Boolean = false,
     onToggle: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     val colors = NullgateTheme.colors
+    val hasSyncedMetadata = !isDownloading && !hasError && list.enabled &&
+        list.lastSyncedMs > 0L && list.ruleCount > 0
+    val subtitleText = when {
+        isDownloading -> "Downloading…"
+        hasError -> "Download failed"
+        hasSyncedMetadata -> "%,d domains · %s".format(
+            list.ruleCount,
+            formatListSyncedAgo(list.lastSyncedMs)
+        )
+        else -> list.description
+    }
+    val subtitleColor = when {
+        isDownloading -> colors.emerald
+        hasError -> colors.coral
+        else -> colors.textSecondary
+    }
+    val showSecondaryAction = !list.enabled || (hasError && !isDownloading)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -886,7 +909,7 @@ private fun YourFilterListRow(
                 )
                 .padding(
                     top = 14.dp,
-                    bottom = if (list.enabled) 14.dp else 4.dp
+                    bottom = if (showSecondaryAction) 4.dp else 14.dp
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -903,9 +926,9 @@ private fun YourFilterListRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isDownloading) "Downloading…" else list.description,
-                    style = NullgateTextStyles.Caption,
-                    color = if (isDownloading) colors.emerald else colors.textSecondary,
+                    text = subtitleText,
+                    style = if (hasSyncedMetadata) NullgateTextStyles.CaptionTnum else NullgateTextStyles.Caption,
+                    color = subtitleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -915,6 +938,25 @@ private fun YourFilterListRow(
                 checked = list.enabled,
                 onCheckedChange = null
             )
+        }
+
+        AnimatedVisibility(visible = hasError && list.enabled && !isDownloading) {
+            Box(
+                modifier = Modifier
+                    .offset(x = (-8).dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .semantics { contentDescription = "Retry ${list.name}" }
+                    .clickable(role = Role.Button, onClick = onRetry)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = "Retry download",
+                    style = NullgateTextStyles.ButtonSmall,
+                    color = colors.coral
+                )
+            }
         }
 
         AnimatedVisibility(visible = !list.enabled) {
@@ -935,6 +977,16 @@ private fun YourFilterListRow(
                 )
             }
         }
+    }
+}
+
+private fun formatListSyncedAgo(lastSyncedMs: Long): String {
+    val elapsedSec = ((System.currentTimeMillis() - lastSyncedMs) / 1_000L).coerceAtLeast(0L)
+    return when {
+        elapsedSec < 60L -> "just now"
+        elapsedSec < 3_600L -> "${elapsedSec / 60L}m ago"
+        elapsedSec < 86_400L -> "${elapsedSec / 3_600L}h ago"
+        else -> "${elapsedSec / 86_400L}d ago"
     }
 }
 
