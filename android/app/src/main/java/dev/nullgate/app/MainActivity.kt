@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            notifyUiPresence(active = true)
+            notifyUiPresence(active = true, forceNotificationRefresh = true)
         }
     }
 
@@ -370,7 +370,7 @@ class MainActivity : ComponentActivity() {
         viewModel.updateSystemTrustStatus(privateDns, batteryRestricted)
     }
 
-    private fun notifyUiPresence(active: Boolean) {
+    private fun notifyUiPresence(active: Boolean, forceNotificationRefresh: Boolean = false) {
         // Never spawn the :vpn process while protection is OFF
         if (!::viewModel.isInitialized || viewModel.uiState.value.gateStatus == GateStatus.OFF) {
             return
@@ -378,6 +378,9 @@ class MainActivity : ComponentActivity() {
         val intent = Intent(this, NullgateVpnService::class.java).apply {
             action = NullgateVpnService.ACTION_SET_UI_ACTIVE
             putExtra(NullgateVpnService.EXTRA_UI_ACTIVE, active)
+            if (forceNotificationRefresh) {
+                putExtra(NullgateVpnService.EXTRA_FORCE_NOTIFICATION_REFRESH, true)
+            }
         }
         runCatching { startService(intent) }
     }

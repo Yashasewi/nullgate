@@ -6,8 +6,10 @@ import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.vpn.NullgateVpnService
 import dev.nullgate.app.vpn.VpnRuntimeSnapshot
 import dev.nullgate.app.vpn.resolveHonestGateStatus
+import dev.nullgate.app.vpn.resolveNotificationContent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -133,5 +135,54 @@ class VpnRuntimeStateTest {
         vm.syncExternalGateState(GateStatus.OFF)
         assertEquals(GateStatus.OFF, vm.uiState.value.gateStatus)
         assertEquals(0, configCalls)
+    }
+
+    @Test
+    fun notificationContentDedupMatchesWhenUnchangedAndDiffersOnStateChanges() {
+        val baseline = resolveNotificationContent(
+            paused = false,
+            resumeEpochMs = 0L,
+            blockedToday = 42L,
+            privateDnsConflict = false,
+            nowMs = 1_000_000L
+        )
+        val unchangedTick = resolveNotificationContent(
+            paused = false,
+            resumeEpochMs = 0L,
+            blockedToday = 42L,
+            privateDnsConflict = false,
+            nowMs = 1_002_500L
+        )
+        assertEquals(baseline, unchangedTick)
+
+        val incremented = resolveNotificationContent(
+            paused = false,
+            resumeEpochMs = 0L,
+            blockedToday = 43L,
+            privateDnsConflict = false,
+            nowMs = 1_005_000L
+        )
+        assertNotEquals(baseline, incremented)
+
+        val conflict = resolveNotificationContent(
+            paused = false,
+            resumeEpochMs = 0L,
+            blockedToday = 42L,
+            privateDnsConflict = true,
+            nowMs = 1_005_000L
+        )
+        assertNotEquals(baseline, conflict)
+        assertTrue(conflict.text.contains("Private DNS"))
+
+        val paused = resolveNotificationContent(
+            paused = true,
+            resumeEpochMs = 1_900_000L,
+            blockedToday = 42L,
+            privateDnsConflict = false,
+            nowMs = 1_000_000L
+        )
+        assertNotEquals(baseline, paused)
+        assertEquals("Nullgate paused", paused.title)
+        assertTrue(paused.text.contains("16m"))
     }
 }

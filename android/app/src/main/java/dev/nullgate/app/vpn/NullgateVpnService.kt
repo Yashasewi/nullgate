@@ -60,6 +60,37 @@ data class ResolvedGateStatus(
     val pauseIndefinite: Boolean = false
 )
 
+internal data class NotificationContent(
+    val paused: Boolean,
+    val title: String,
+    val text: String
+)
+
+internal fun resolveNotificationContent(
+    paused: Boolean,
+    resumeEpochMs: Long,
+    blockedToday: Long,
+    privateDnsConflict: Boolean,
+    nowMs: Long = System.currentTimeMillis()
+): NotificationContent {
+    val title = if (paused) "Nullgate paused" else "Nullgate armed · Local DNS"
+    val text = if (paused) {
+        if (resumeEpochMs > 0L) {
+            val minsLeft = ((resumeEpochMs - nowMs).coerceAtLeast(0L) / 60_000L) + 1
+            "Filtering suspended · Resumes in ${minsLeft}m"
+        } else {
+            "Filtering suspended until resumed"
+        }
+    } else {
+        when {
+            privateDnsConflict -> "Private DNS conflict detected · Tap to fix"
+            blockedToday > 0L -> "%,d blocked · 100%% on-device".format(blockedToday)
+            else -> "Filtering on-device · Zero remote VPN"
+        }
+    }
+    return NotificationContent(paused = paused, title = title, text = text)
+}
+
 /**
  * Pure deterministic resolver for UI/Tile startup so fresh installs before VPN consent never show
  * "Protected", while active VPNs and in-boot pauses restore accurately across processes.
@@ -137,6 +168,9 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
 
     @Volatile
     private var pauseResumeEpochMs: Long = 0L
+
+    @Volatile
+    private var lastPostedNotification: NotificationContent? = null
 
     private var analyticsJob: Job? = null
     private var pauseTimerJob: Job? = null
@@ -270,6 +304,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             }
             ACTION_SET_UI_ACTIVE -> {
                 val active = intent.getBooleanExtra(EXTRA_UI_ACTIVE, false)
+                val forceNotificationRefresh = intent.getBooleanExtra(EXTRA_FORCE_NOTIFICATION_REFRESH, false)
                 isUiBound.set(active)
                 if (!isGateActiveOrStarting) {
                     stopSelf(startId)
@@ -279,8 +314,21 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                     serviceScope.launch {
                         val handle = engineHandle.get()
                         if (handle != 0L && isRunning.get()) {
-                            drainAndPublishStats(handle, maxEvents = 256)
+                            drainAndPublishStats(
+                                handle,
+                                maxEvents = 256,
+                                forceNotification = forceNotificationRefresh
+                            )
                         }
+                    }
+                } else if (forceNotificationRefresh && isPaused.get()) {
+                    serviceScope.launch {
+                        postNotificationIfChanged(
+                            paused = true,
+                            resumeEpochMs = pauseResumeEpochMs,
+                            blockedToday = 0L,
+                            force = true
+                        )
                     }
                 }
                 return START_STICKY
@@ -328,7 +376,13 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         val initialBlocked24h = runCatching {
             database.queryLogDao().getCountsSince(System.currentTimeMillis() - 86_400_000L).blockedCount
         }.getOrDefault(0L)
-        startForegroundCompat(buildNotification(paused = false, resumeEpochMs = 0L, blockedToday = initialBlocked24h))
+        startForegroundCompat(
+            currentNotificationContent(
+                paused = false,
+                resumeEpochMs = 0L,
+                blockedToday = initialBlocked24h
+            )
+        )
 
         val plan = planSplitTunnel(config, packageName)
         val pfd = establishTunnel(plan)
@@ -465,7 +519,13 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         }
         pauseResumeEpochMs = resumeAt
 
-        startForegroundCompat(buildNotification(paused = true, resumeEpochMs = resumeAt, blockedToday = 0L))
+        startForegroundCompat(
+            currentNotificationContent(
+                paused = true,
+                resumeEpochMs = resumeAt,
+                blockedToday = 0L
+            )
+        )
         publishRuntimeState(STATE_PAUSED, resumeAt)
 
         pauseTimerJob?.cancel()
@@ -490,6 +550,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         isPaused.set(false)
         pauseResumeEpochMs = 0L
         tearDownTunnelAndEngineLocked()
+        lastPostedNotification = null
         publishRuntimeState(STATE_OFF, 0L)
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
@@ -636,7 +697,11 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         }
     }
 
-    private suspend fun drainAndPublishStats(handle: Long, maxEvents: Int) {
+    private suspend fun drainAndPublishStats(
+        handle: Long,
+        maxEvents: Int,
+        forceNotification: Boolean = false
+    ) {
         val raw = NativeBridge.drainAnalyticsJson(handle, maxEvents)
         val snapshot = runCatching {
             NativeBridge.json.decodeFromString<AnalyticsSnapshotDto>(raw)
@@ -680,18 +745,47 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         }.getOrDefault(0L)
         val notificationBlockedToday = maxOf(snapshot.blockedQueries, persistedBlocked24h)
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        nm?.notify(
-            NOTIFICATION_ID,
-            buildNotification(
-                paused = isPaused.get(),
-                resumeEpochMs = pauseResumeEpochMs,
-                blockedToday = notificationBlockedToday
-            )
+        postNotificationIfChanged(
+            paused = isPaused.get(),
+            resumeEpochMs = pauseResumeEpochMs,
+            blockedToday = notificationBlockedToday,
+            force = forceNotification
         )
     }
 
-    private fun startForegroundCompat(notification: Notification) {
+    private fun currentNotificationContent(
+        paused: Boolean,
+        resumeEpochMs: Long,
+        blockedToday: Long
+    ): NotificationContent {
+        val privateDnsConflict = !paused && SystemTrustChecks.checkPrivateDns(this).isConflict
+        return resolveNotificationContent(
+            paused = paused,
+            resumeEpochMs = resumeEpochMs,
+            blockedToday = blockedToday,
+            privateDnsConflict = privateDnsConflict
+        )
+    }
+
+    private fun postNotificationIfChanged(
+        paused: Boolean,
+        resumeEpochMs: Long,
+        blockedToday: Long,
+        force: Boolean = false
+    ) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (!nm.areNotificationsEnabled()) {
+            lastPostedNotification = null
+            return
+        }
+        val content = currentNotificationContent(paused, resumeEpochMs, blockedToday)
+        if (!force && content == lastPostedNotification) return
+        nm.notify(NOTIFICATION_ID, buildNotification(content))
+        lastPostedNotification = content
+    }
+
+    private fun startForegroundCompat(content: NotificationContent) {
+        val notification = buildNotification(content)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 NOTIFICATION_ID,
@@ -701,13 +795,11 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        lastPostedNotification = if (nm?.areNotificationsEnabled() == true) content else null
     }
 
-    private fun buildNotification(
-        paused: Boolean,
-        resumeEpochMs: Long,
-        blockedToday: Long
-    ): Notification {
+    private fun buildNotification(content: NotificationContent): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -715,27 +807,10 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (paused) "Nullgate paused" else "Nullgate armed · Local DNS"
-        val text = if (paused) {
-            if (resumeEpochMs > 0L) {
-                val minsLeft = ((resumeEpochMs - System.currentTimeMillis()).coerceAtLeast(0L) / 60_000L) + 1
-                "Filtering suspended · Resumes in ${minsLeft}m"
-            } else {
-                "Filtering suspended until resumed"
-            }
-        } else {
-            val privateDns = SystemTrustChecks.checkPrivateDns(this)
-            when {
-                privateDns.isConflict -> "Private DNS conflict detected · Tap to fix"
-                blockedToday > 0L -> "%,d blocked · 100%% on-device".format(blockedToday)
-                else -> "Filtering on-device · Zero remote VPN"
-            }
-        }
-
         val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_qs_tile)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(content.title)
+            .setContentText(content.text)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .setSilent(true)
@@ -743,7 +818,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
 
-        if (paused) {
+        if (content.paused) {
             val resumeIntent = Intent(this, NullgateVpnService::class.java).setAction(ACTION_RESUME)
             val resumePending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 PendingIntent.getForegroundService(
@@ -821,6 +896,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         val handle = engineHandle.getAndSet(0L)
         isRunning.set(false)
         isPaused.set(false)
+        lastPostedNotification = null
         publishRuntimeState(STATE_OFF, 0L)
         if (handle != 0L) {
             NativeBridge.stopVpnLoop(handle)
@@ -861,6 +937,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         const val EXTRA_NGDB_PATH = "extra_ngdb_path"
         const val EXTRA_CONFIG_JSON = "extra_config_json"
         const val EXTRA_UI_ACTIVE = "extra_ui_active"
+        const val EXTRA_FORCE_NOTIFICATION_REFRESH = "extra_force_notification_refresh"
         const val EXTRA_GATE_STATE = "extra_gate_state"
         const val EXTRA_PAUSE_UNTIL_MS = "extra_pause_until_ms"
 

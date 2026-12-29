@@ -2,7 +2,7 @@
 //! exactly per `docs/JNI_CONTRACT.md`.
 
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_OK, JNI_TRUE, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM};
 use nullgate_core::mmap_db::write_ngdb_atomic;
 use nullgate_core::rules::{compile_spec, CompileSpec};
@@ -10,7 +10,10 @@ use nullgate_core::upstream::SocketProtector;
 use nullgate_core::vpn::{EngineConfig, NullgateEngine};
 use nullgate_core::ENGINE_VERSION;
 use serde_json::json;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::{c_void, CString};
+use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -44,6 +47,98 @@ fn to_jstring(env: &mut JNIEnv, s: &str) -> jstring {
     }
 }
 
+struct DaemonThreadDetachGuard {
+    vm_ptr: *mut jni::sys::JavaVM,
+}
+
+impl Drop for DaemonThreadDetachGuard {
+    fn drop(&mut self) {
+        if self.vm_ptr.is_null() {
+            return;
+        }
+        unsafe {
+            let vtable = *self.vm_ptr;
+            if !vtable.is_null() {
+                if let Some(detach) = (*vtable).DetachCurrentThread {
+                    let _ = detach(self.vm_ptr);
+                }
+            }
+        }
+    }
+}
+
+thread_local! {
+    static NAMED_DAEMON_ATTACH_GUARD: RefCell<Option<DaemonThreadDetachGuard>> =
+        const { RefCell::new(None) };
+}
+
+/// Returns a `JNIEnv` for the calling thread, attaching Rust worker threads once as named
+/// JVM daemon threads (passing `std::thread::current().name()` via `JavaVMAttachArgs`) so
+/// Android ART preserves `nullgate-up-0..3` instead of renaming them to `Thread-N`, and
+/// detaching cleanly via TLS drop when the worker exits.
+fn get_or_attach_named_daemon_env<'a>(vm: &'a JavaVM) -> Option<JNIEnv<'a>> {
+    if let Ok(env) = vm.get_env() {
+        return Some(env);
+    }
+
+    let vm_ptr = vm.get_java_vm_pointer();
+    if vm_ptr.is_null() {
+        return None;
+    }
+
+    let thread_name = std::thread::current()
+        .name()
+        .and_then(|n| CString::new(n).ok());
+
+    let mut env_ptr: *mut c_void = std::ptr::null_mut();
+    let mut args = jni::sys::JavaVMAttachArgs {
+        version: JNI_VERSION_1_6,
+        name: thread_name
+            .as_ref()
+            .map_or(std::ptr::null_mut(), |c| c.as_ptr() as *mut c_char),
+        group: std::ptr::null_mut(),
+    };
+
+    let attach_status = unsafe {
+        let vtable = *vm_ptr;
+        if vtable.is_null() {
+            return None;
+        }
+        let attach = (*vtable).AttachCurrentThreadAsDaemon?;
+        attach(
+            vm_ptr,
+            &mut env_ptr,
+            &mut args as *mut jni::sys::JavaVMAttachArgs as *mut c_void,
+        )
+    };
+
+    if attach_status != JNI_OK || env_ptr.is_null() {
+        return None;
+    }
+
+    let registered = NAMED_DAEMON_ATTACH_GUARD
+        .try_with(|slot| {
+            *slot.borrow_mut() = Some(DaemonThreadDetachGuard { vm_ptr });
+        })
+        .is_ok();
+    if !registered {
+        // TLS is already tearing down — detach immediately so we never leak a JVM attachment.
+        unsafe {
+            let vtable = *vm_ptr;
+            if !vtable.is_null() {
+                if let Some(detach) = (*vtable).DetachCurrentThread {
+                    let _ = detach(vm_ptr);
+                }
+            }
+        }
+        return None;
+    }
+
+    // Safety: `env_ptr` was returned by `AttachCurrentThreadAsDaemon` for the current thread
+    // and remains valid until thread exit drops `NAMED_DAEMON_ATTACH_GUARD`.
+    unsafe { JNIEnv::from_raw(env_ptr as *mut jni::sys::JNIEnv).ok() }
+}
+
 struct JniSocketProtector {
     vm: JavaVM,
     protector: GlobalRef,
@@ -51,23 +146,26 @@ struct JniSocketProtector {
 
 impl SocketProtector for JniSocketProtector {
     fn protect_fd(&self, fd: i32) -> bool {
-        let Ok(mut env) = self.vm.attach_current_thread() else {
+        let Some(mut env) = get_or_attach_named_daemon_env(&self.vm) else {
             return false;
         };
-        let res = env.call_method(
-            self.protector.as_obj(),
-            "protectFd",
-            "(I)Z",
-            &[JValue::Int(fd)],
-        );
-        if env.exception_check().unwrap_or(false) {
-            let _ = env.exception_clear();
-            return false;
-        }
-        match res {
-            Ok(val) => val.z().unwrap_or(false),
-            Err(_) => false,
-        }
+        env.with_local_frame(8, |env| -> jni::errors::Result<bool> {
+            let res = env.call_method(
+                self.protector.as_obj(),
+                "protectFd",
+                "(I)Z",
+                &[JValue::Int(fd)],
+            );
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+                return Ok(false);
+            }
+            match res {
+                Ok(val) => Ok(val.z().unwrap_or(false)),
+                Err(_) => Ok(false),
+            }
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -379,4 +477,122 @@ pub extern "system" fn Java_dev_nullgate_app_vpn_NativeBridge_nativeLookupDomain
         to_jstring(&mut env, &payload.to_string())
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::Mutex;
+
+    static MOCK_ATTACHED: AtomicBool = AtomicBool::new(false);
+    static MOCK_ATTACH_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_DETACH_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static MOCK_ATTACH_VERSION: AtomicI64 = AtomicI64::new(0);
+    static MOCK_ATTACH_GROUP_NULL: AtomicBool = AtomicBool::new(false);
+    static MOCK_ATTACHED_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    static mut MOCK_FAKE_ENV: usize = 0x1234;
+
+    unsafe extern "system" fn mock_get_env(
+        _vm: *mut jni::sys::JavaVM,
+        penv: *mut *mut c_void,
+        _version: jint,
+    ) -> jint {
+        if MOCK_ATTACHED.load(Ordering::SeqCst) {
+            *penv = std::ptr::addr_of_mut!(MOCK_FAKE_ENV) as *mut c_void;
+            JNI_OK
+        } else {
+            *penv = std::ptr::null_mut();
+            jni::sys::JNI_EDETACHED
+        }
+    }
+
+    unsafe extern "system" fn mock_attach_daemon(
+        _vm: *mut jni::sys::JavaVM,
+        penv: *mut *mut c_void,
+        args: *mut c_void,
+    ) -> jint {
+        MOCK_ATTACH_CALLS.fetch_add(1, Ordering::SeqCst);
+        if !args.is_null() {
+            let attach_args = &*(args as *const jni::sys::JavaVMAttachArgs);
+            MOCK_ATTACH_VERSION.store(attach_args.version as i64, Ordering::SeqCst);
+            MOCK_ATTACH_GROUP_NULL.store(attach_args.group.is_null(), Ordering::SeqCst);
+            let name = if attach_args.name.is_null() {
+                None
+            } else {
+                Some(
+                    CStr::from_ptr(attach_args.name)
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+            };
+            if let Ok(mut guard) = MOCK_ATTACHED_NAME.get_or_init(|| Mutex::new(None)).lock() {
+                *guard = name;
+            }
+        }
+        MOCK_ATTACHED.store(true, Ordering::SeqCst);
+        *penv = std::ptr::addr_of_mut!(MOCK_FAKE_ENV) as *mut c_void;
+        JNI_OK
+    }
+
+    unsafe extern "system" fn mock_detach(_vm: *mut jni::sys::JavaVM) -> jint {
+        MOCK_DETACH_CALLS.fetch_add(1, Ordering::SeqCst);
+        MOCK_ATTACHED.store(false, Ordering::SeqCst);
+        JNI_OK
+    }
+
+    #[test]
+    fn named_daemon_attach_preserves_worker_name_reuses_env_and_detaches_on_exit() {
+        MOCK_ATTACHED.store(false, Ordering::SeqCst);
+        MOCK_ATTACH_CALLS.store(0, Ordering::SeqCst);
+        MOCK_DETACH_CALLS.store(0, Ordering::SeqCst);
+        MOCK_ATTACH_VERSION.store(0, Ordering::SeqCst);
+        MOCK_ATTACH_GROUP_NULL.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = MOCK_ATTACHED_NAME.get_or_init(|| Mutex::new(None)).lock() {
+            *guard = None;
+        }
+
+        let vtable = Box::new(jni::sys::JNIInvokeInterface_ {
+            reserved0: std::ptr::null_mut(),
+            reserved1: std::ptr::null_mut(),
+            reserved2: std::ptr::null_mut(),
+            DestroyJavaVM: None,
+            AttachCurrentThread: None,
+            DetachCurrentThread: Some(mock_detach),
+            GetEnv: Some(mock_get_env),
+            AttachCurrentThreadAsDaemon: Some(mock_attach_daemon),
+        });
+        let vtable_ptr: *const jni::sys::JNIInvokeInterface_ = Box::into_raw(vtable);
+        let mut fake_vm: jni::sys::JavaVM = vtable_ptr;
+        let vm_ptr: *mut jni::sys::JavaVM = &mut fake_vm;
+        let vm_addr = vm_ptr as usize;
+
+        let handle = std::thread::Builder::new()
+            .name("nullgate-up-0".to_string())
+            .spawn(move || {
+                let vm = unsafe { JavaVM::from_raw(vm_addr as *mut jni::sys::JavaVM) }
+                    .expect("mock JavaVM");
+                assert!(get_or_attach_named_daemon_env(&vm).is_some());
+                assert!(get_or_attach_named_daemon_env(&vm).is_some());
+            })
+            .expect("spawn worker");
+        handle.join().expect("worker join");
+
+        // Reclaim mock vtable after worker has detached and exited.
+        unsafe {
+            drop(Box::from_raw(vtable_ptr as *mut jni::sys::JNIInvokeInterface_));
+        }
+
+        assert_eq!(MOCK_ATTACH_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(MOCK_DETACH_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(MOCK_ATTACH_VERSION.load(Ordering::SeqCst), JNI_VERSION_1_6 as i64);
+        assert!(MOCK_ATTACH_GROUP_NULL.load(Ordering::SeqCst));
+        let recorded = MOCK_ATTACHED_NAME
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .expect("lock")
+            .clone();
+        assert_eq!(recorded.as_deref(), Some("nullgate-up-0"));
+    }
 }
