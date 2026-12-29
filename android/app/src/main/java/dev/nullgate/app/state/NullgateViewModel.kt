@@ -394,12 +394,14 @@ class NullgateViewModel(
                 else -> "Filter lists updated (0 active)"
             }
             _uiState.update {
+                val suppressToastForUndo = !hasDownloadFailure &&
+                    (it.pendingUndo != null || it.pendingUndoRemovedList != null)
                 it.copy(
                     syncProgress = SyncProgressState(isSyncing = false, lastError = errorText),
                     dbRules = compiledRules.toLong(),
                     dbMmapBytes = if (compiledBytes > 0L) compiledBytes else it.dbMmapBytes,
                     lastSyncLabel = if (notifyCompletion && !hasDownloadFailure) "Updated just now" else it.lastSyncLabel,
-                    transientMessage = if (showToast) msg else it.transientMessage
+                    transientMessage = if (showToast && !suppressToastForUndo) msg else it.transientMessage
                 )
             }
             refreshLiveTelemetry()

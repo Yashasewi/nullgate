@@ -104,6 +104,7 @@ fun HomeScreen(
                 gateStatus = state.gateStatus,
                 pauseClockLabel = state.formattedPauseClock,
                 pauseIndefinite = state.pauseIndefinite,
+                isSettingUp = listsPreparing || listsMissing,
                 onTap = {
                     when (state.gateStatus) {
                         GateStatus.ARMED -> onSelectOff()
@@ -514,7 +515,7 @@ private fun CompactBatteryReminderRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Allow unrestricted battery so Android won't pause Nullgate",
+                text = "Tap to allow unrestricted battery so Android won't pause Nullgate",
                 style = NullgateTextStyles.Caption,
                 color = colors.textSecondary,
                 maxLines = 2,

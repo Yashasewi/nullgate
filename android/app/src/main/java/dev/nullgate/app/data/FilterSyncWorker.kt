@@ -19,7 +19,11 @@ import dev.nullgate.app.vpn.CompileSpecDto
 import dev.nullgate.app.vpn.CustomRuleDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.NullgateVpnService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -71,6 +75,8 @@ class FilterSyncWorker(
         NullgateDatabase.seedAndMigrateDefaults(filterDao, applicationContext)
 
         val listsDir = File(applicationContext.filesDir, "lists").apply { mkdirs() }
+        // Clean up any abandoned temp files left by previously cancelled attempts
+        listsDir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { runCatching { it.delete() } }
         val ngdbFile = File(applicationContext.filesDir, NGDB_FILENAME)
         val enabledLists = filterDao.getEnabled()
         val customRules = ruleDao.getAll()
@@ -92,6 +98,9 @@ class FilterSyncWorker(
         var downloadIndex = 0
 
         for (list in enabledLists) {
+            if (isStopped || !currentCoroutineContext().isActive) {
+                throw CancellationException("FilterSyncWorker stopped")
+            }
             val outFile = File(listsDir, "list_${list.id}.txt")
             val shouldDownload = list.id in downloadTargetIds
             if (shouldDownload) {
@@ -136,6 +145,10 @@ class FilterSyncWorker(
                     action = list.action
                 )
             }
+        }
+
+        if (isStopped || !currentCoroutineContext().isActive) {
+            throw CancellationException("FilterSyncWorker stopped")
         }
 
         // Never overwrite an existing database with an empty one if all downloads failed offline
@@ -234,16 +247,25 @@ class FilterSyncWorker(
         val lineCount: Int = 0
     )
 
-    private fun downloadWithConditionalHeaders(
+    private suspend fun downloadWithConditionalHeaders(
         urlStr: String,
         targetFile: File,
         etag: String?,
         lastModified: String?
     ): DownloadOutcome {
+        if (isStopped || !currentCoroutineContext().isActive) {
+            throw CancellationException("FilterSyncWorker stopped before download")
+        }
+        var conn: HttpURLConnection? = null
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { conn?.disconnect() }
+            }
+        }
         return try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 45_000
+            val activeConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12_000
+                readTimeout = 20_000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Nullgate/0.3.0 (Android; On-Device DNS)")
                 if (!etag.isNullOrBlank() && targetFile.exists()) {
@@ -253,11 +275,14 @@ class FilterSyncWorker(
                     setRequestProperty("If-Modified-Since", lastModified)
                 }
             }
-            conn.connect()
-            val code = conn.responseCode
+            conn = activeConn
+            if (isStopped || !currentCoroutineContext().isActive) {
+                throw CancellationException("FilterSyncWorker stopped")
+            }
+            activeConn.connect()
+            val code = activeConn.responseCode
             when (code) {
                 HttpURLConnection.HTTP_NOT_MODIFIED -> {
-                    conn.disconnect()
                     DownloadOutcome(
                         ok = true,
                         notModified = true,
@@ -266,12 +291,16 @@ class FilterSyncWorker(
                     )
                 }
                 HttpURLConnection.HTTP_OK -> {
-                    val tmpFile = File(targetFile.parentFile, "${targetFile.name}.${id}.tmp")
+                    val tmpFile = File(targetFile.parentFile, "${targetFile.name}.${id}.${System.nanoTime()}.tmp")
                     var lines = 0
                     try {
-                        conn.inputStream.bufferedReader().use { reader ->
+                        activeConn.inputStream.bufferedReader().use { reader ->
                             tmpFile.bufferedWriter().use { writer ->
-                                reader.forEachLine { line ->
+                                while (true) {
+                                    if (isStopped || !currentCoroutineContext().isActive) {
+                                        throw CancellationException("FilterSyncWorker stopped during download")
+                                    }
+                                    val line = reader.readLine() ?: break
                                     writer.write(line)
                                     writer.newLine()
                                     val t = line.trim()
@@ -281,6 +310,9 @@ class FilterSyncWorker(
                                 }
                             }
                         }
+                        if (isStopped || !currentCoroutineContext().isActive) {
+                            throw CancellationException("FilterSyncWorker stopped before commit")
+                        }
                         if (!tmpFile.renameTo(targetFile)) {
                             tmpFile.copyTo(targetFile, overwrite = true)
                             tmpFile.delete()
@@ -289,9 +321,8 @@ class FilterSyncWorker(
                         runCatching { tmpFile.delete() }
                         throw e
                     }
-                    val newEtag = conn.getHeaderField("ETag")
-                    val newLastMod = conn.getHeaderField("Last-Modified")
-                    conn.disconnect()
+                    val newEtag = activeConn.getHeaderField("ETag")
+                    val newLastMod = activeConn.getHeaderField("Last-Modified")
                     DownloadOutcome(
                         ok = true,
                         notModified = false,
@@ -302,13 +333,20 @@ class FilterSyncWorker(
                 }
                 else -> {
                     Log.w(TAG, "HTTP $code downloading $urlStr")
-                    conn.disconnect()
                     DownloadOutcome(ok = false)
                 }
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
+            if (isStopped || !currentCoroutineContext().isActive) {
+                throw CancellationException("FilterSyncWorker stopped: ${e.message}")
+            }
             Log.w(TAG, "Download error for $urlStr: ${e.message}")
             DownloadOutcome(ok = false)
+        } finally {
+            cancelHandle.dispose()
+            runCatching { conn?.disconnect() }
         }
     }
 
@@ -401,6 +439,26 @@ class FilterSyncWorker(
                 FilterSyncMode.DOWNLOAD_MISSING -> enqueueImmediate(context, onlyMissing = true)
                 FilterSyncMode.COMPILE_ONLY -> enqueueCompileOnly(context)
             }
+        }
+
+        fun enqueueInitialIfMissing(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<FilterSyncWorker>()
+                .setConstraints(constraints)
+                .setInputData(
+                    workDataOf(
+                        KEY_COMPILE_ONLY to false,
+                        KEY_ONLY_MISSING to true
+                    )
+                )
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                req
+            )
         }
 
         fun enqueueImmediate(context: Context, onlyMissing: Boolean = false) {

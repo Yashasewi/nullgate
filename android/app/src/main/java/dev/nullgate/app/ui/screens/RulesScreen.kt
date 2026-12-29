@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -111,17 +110,38 @@ fun RulesScreen(
     val sync = state.syncProgress
     val isInitialDownload = sync.isSyncing && state.dbRules == 0L && !sync.isCompileOnly
     val listState = rememberLazyListState()
-    val chipScrollState = rememberScrollState()
+    val chipListState = rememberLazyListState()
     val topScrimAlpha by animateFloatAsState(
         targetValue = if (listState.canScrollBackward) 1f else 0f,
         animationSpec = tween(160),
         label = "ListsTopScrim"
     )
-    val rightChipFadeAlpha by animateFloatAsState(
-        targetValue = if (chipScrollState.canScrollForward) 1f else 0f,
+    val leftChipFadeAlpha by animateFloatAsState(
+        targetValue = if (chipListState.canScrollBackward) 1f else 0f,
         animationSpec = tween(160),
-        label = "ListsChipFade"
+        label = "ListsChipFadeLeft"
     )
+    val rightChipFadeAlpha by animateFloatAsState(
+        targetValue = if (chipListState.canScrollForward) 1f else 0f,
+        animationSpec = tween(160),
+        label = "ListsChipFadeRight"
+    )
+
+    LaunchedEffect(selectedCategory) {
+        val targetIdx = if (selectedCategory == null) {
+            0
+        } else {
+            SuggestedListCategory.entries.indexOf(selectedCategory) + 1
+        }
+        // Scroll the selected chip comfortably inside the viewport so edge fades never smudge it.
+        if (targetIdx >= SuggestedListCategory.entries.size - 1) {
+            chipListState.animateScrollToItem(index = SuggestedListCategory.entries.size)
+        } else if (targetIdx <= 1) {
+            chipListState.animateScrollToItem(index = 0)
+        } else {
+            chipListState.animateScrollToItem(index = targetIdx - 1)
+        }
+    }
 
     // Exclude lists already added to "Your lists" so a list is never duplicated across both sections.
     val visibleSuggestions = remember(selectedCategory, state.filterLists) {
@@ -206,6 +226,7 @@ fun RulesScreen(
 
                         QuietRefreshIconButton(
                             isSyncing = sync.isSyncing,
+                            showSpinner = sync.isSyncing && !isInitialDownload,
                             onClick = onSyncNow
                         )
                     }
@@ -577,33 +598,50 @@ fun RulesScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Borderless category pills with right fade that hides cleanly once scrolled to the end
+                    // Borderless category pills with auto-scroll & symmetric fades so selected pills never smudge
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(chipScrollState)
-                                .padding(end = 20.dp),
+                        LazyRow(
+                            state = chipListState,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(end = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SuggestedCategoryPill(
-                                label = "All",
-                                isSelected = selectedCategory == null,
-                                onClick = { selectedCategory = null }
-                            )
-                            SuggestedListCategory.entries.forEach { category ->
+                            item(key = "cat_all") {
                                 SuggestedCategoryPill(
-                                    label = category.shortLabel,
-                                    isSelected = selectedCategory == category,
-                                    onClick = { selectedCategory = category }
+                                    label = "All",
+                                    isSelected = selectedCategory == null,
+                                    onClick = { selectedCategory = null }
                                 )
                             }
+                            SuggestedListCategory.entries.forEach { category ->
+                                item(key = "cat_${category.name}") {
+                                    SuggestedCategoryPill(
+                                        label = category.shortLabel,
+                                        isSelected = selectedCategory == category,
+                                        onClick = { selectedCategory = category }
+                                    )
+                                }
+                            }
+                        }
+                        if (leftChipFadeAlpha > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(18.dp)
+                                    .height(48.dp)
+                                    .alpha(leftChipFadeAlpha)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(colors.canvas, Color.Transparent)
+                                        )
+                                    )
+                            )
                         }
                         if (rightChipFadeAlpha > 0.01f) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .width(22.dp)
+                                    .width(18.dp)
                                     .height(48.dp)
                                     .alpha(rightChipFadeAlpha)
                                     .background(
@@ -680,6 +718,7 @@ fun RulesScreen(
 @Composable
 private fun QuietRefreshIconButton(
     isSyncing: Boolean,
+    showSpinner: Boolean = isSyncing,
     onClick: () -> Unit
 ) {
     val colors = NullgateTheme.colors
@@ -706,7 +745,7 @@ private fun QuietRefreshIconButton(
                 .background(colors.surfaceSubtle),
             contentAlignment = Alignment.Center
         ) {
-            if (isSyncing) {
+            if (showSpinner) {
                 CalmLoadingSpinner(
                     size = 16.dp,
                     strokeWidth = 1.8.dp,
@@ -715,7 +754,7 @@ private fun QuietRefreshIconButton(
                 )
             } else {
                 SyncRefreshIcon(
-                    tint = colors.textSecondary,
+                    tint = if (isSyncing) colors.textMuted.copy(alpha = 0.45f) else colors.textSecondary,
                     size = 17.dp
                 )
             }

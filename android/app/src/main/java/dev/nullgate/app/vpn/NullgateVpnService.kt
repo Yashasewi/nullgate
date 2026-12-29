@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Debug
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.service.quicksettings.TileService
@@ -707,7 +708,16 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             NativeBridge.json.decodeFromString<AnalyticsSnapshotDto>(raw)
         }.getOrNull() ?: return
 
-        writeLiveStatsSnapshot(applicationContext, snapshot.copy(events = emptyList()))
+        val pssKib = runCatching {
+            val memInfo = Debug.MemoryInfo()
+            Debug.getMemoryInfo(memInfo)
+            memInfo.totalPss.toLong()
+        }.getOrDefault(0L)
+        val reportedMemKib = if (pssKib > 0L) pssKib else snapshot.processRssKib
+        writeLiveStatsSnapshot(
+            applicationContext,
+            snapshot.copy(processRssKib = reportedMemKib, events = emptyList())
+        )
 
         if (snapshot.events.isNotEmpty()) {
             val entities = snapshot.events.map { evt ->

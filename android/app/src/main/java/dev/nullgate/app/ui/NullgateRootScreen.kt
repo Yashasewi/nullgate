@@ -107,11 +107,12 @@ fun NullgateRootScreen(
 
     LaunchedEffect(state.pendingUndo) {
         val undo = state.pendingUndo ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
         val verb = if (undo.newAction == "allow") "Allowed" else "Blocked"
         val result = snackbarHostState.showSnackbar(
             message = "$verb ${undo.domain}",
             actionLabel = "Undo",
-            duration = SnackbarDuration.Short
+            duration = SnackbarDuration.Long
         )
         if (result == SnackbarResult.ActionPerformed) {
             viewModel.undoLastOverride()
@@ -122,10 +123,11 @@ fun NullgateRootScreen(
 
     LaunchedEffect(state.pendingUndoRemovedList) {
         val removed = state.pendingUndoRemovedList ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
         val result = snackbarHostState.showSnackbar(
             message = "Removed ${removed.name}",
             actionLabel = "Undo",
-            duration = SnackbarDuration.Short
+            duration = SnackbarDuration.Long
         )
         if (result == SnackbarResult.ActionPerformed) {
             viewModel.undoRemoveFilterList()

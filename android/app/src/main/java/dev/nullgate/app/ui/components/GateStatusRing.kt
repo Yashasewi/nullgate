@@ -49,22 +49,25 @@ fun ShieldPowerDial(
     pauseClockLabel: String,
     pauseIndefinite: Boolean,
     onTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSettingUp: Boolean = false
 ) {
     val colors = NullgateTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
 
-    val accent = when (gateStatus) {
-        GateStatus.ARMED -> colors.emerald
-        GateStatus.PAUSED -> colors.amber
-        GateStatus.OFF -> colors.coral
+    val accent = when {
+        gateStatus == GateStatus.ARMED && isSettingUp -> colors.amber
+        gateStatus == GateStatus.ARMED -> colors.emerald
+        gateStatus == GateStatus.PAUSED -> colors.amber
+        else -> colors.coral
     }
-    val glowColor = when (gateStatus) {
-        GateStatus.ARMED -> colors.emeraldGlow
-        GateStatus.PAUSED -> colors.amberGlow
-        GateStatus.OFF -> colors.coralGlow
+    val glowColor = when {
+        gateStatus == GateStatus.ARMED && isSettingUp -> colors.amberGlow
+        gateStatus == GateStatus.ARMED -> colors.emeraldGlow
+        gateStatus == GateStatus.PAUSED -> colors.amberGlow
+        else -> colors.coralGlow
     }
     val innerDiscFill = if (colors.isDark) colors.surfaceSubtle else Color.White
     val accessibilityLabel = when (gateStatus) {
@@ -72,10 +75,11 @@ fun ShieldPowerDial(
         GateStatus.PAUSED -> "Resume protection"
         GateStatus.OFF -> "Turn on protection"
     }
-    val statusStateDescription = when (gateStatus) {
-        GateStatus.ARMED -> "Protected"
-        GateStatus.PAUSED -> "Paused"
-        GateStatus.OFF -> "Off"
+    val statusStateDescription = when {
+        gateStatus == GateStatus.ARMED && isSettingUp -> "Setting up"
+        gateStatus == GateStatus.ARMED -> "Protected"
+        gateStatus == GateStatus.PAUSED -> "Paused"
+        else -> "Off"
     }
 
     Box(
@@ -206,7 +210,7 @@ fun ShieldPowerDial(
 
                 // Geometric Ø shield emblem centered inside the power dial
                 val emblemTint = if (gateStatus == GateStatus.ARMED) {
-                    colors.emerald
+                    accent
                 } else {
                     colors.textSecondary
                 }

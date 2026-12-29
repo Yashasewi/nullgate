@@ -26,7 +26,7 @@ class NullgateApp : Application() {
                 val hasEnabledLists = db.filterListDao().getEnabled().isNotEmpty()
                 val ngdbFile = java.io.File(applicationContext.filesDir, FilterSyncWorker.NGDB_FILENAME)
                 if (hasEnabledLists && (!ngdbFile.exists() || ngdbFile.length() < 1024L)) {
-                    runCatching { FilterSyncWorker.enqueueImmediate(applicationContext) }
+                    runCatching { FilterSyncWorker.enqueueInitialIfMissing(applicationContext) }
                 }
             }
             runCatching { FilterSyncWorker.schedulePeriodic(applicationContext) }
