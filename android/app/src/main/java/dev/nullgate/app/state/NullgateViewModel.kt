@@ -7,6 +7,7 @@ import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.CustomRuleEntity
 import dev.nullgate.app.data.DbCompileMeta
 import dev.nullgate.app.data.FilterListEntity
+import dev.nullgate.app.data.FilterSyncMode
 import dev.nullgate.app.data.InstalledAppsSource
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
@@ -46,7 +47,7 @@ class NullgateViewModel(
     private val installedAppsSource: InstalledAppsSource? = null,
     private val database: NullgateDatabase? = null,
     private val onConfigApplied: ((config: NullgateConfig, rebuildTunnel: Boolean) -> Unit)? = null,
-    private val onSyncRequested: ((compileOnly: Boolean) -> Unit)? = null,
+    private val onSyncRequested: ((mode: FilterSyncMode) -> Unit)? = null,
     private val onReadLiveStats: (() -> Pair<AnalyticsSnapshotDto?, DbCompileMeta?>)? = null,
     private val onLookupDomainNative: ((String) -> DomainLookupResultDto?)? = null,
     private val onSeedFilterLists: (suspend (NullgateDatabase) -> Unit)? = null,
@@ -93,7 +94,9 @@ class NullgateViewModel(
     private var tunnelRebuildJob: Job? = null
     private var refreshAppsJob: Job? = null
     private var refreshTelemetryJob: Job? = null
+    private val syncLock = Any()
     private var syncDebounceJob: Job? = null
+    private var pendingSyncMode: FilterSyncMode? = null
     private var lastSyncedToastAtMs: Long = 0L
 
     init {
@@ -421,12 +424,31 @@ class NullgateViewModel(
         }
     }
 
-    private fun scheduleRuleRecompile(compileOnly: Boolean = true) {
+    private fun scheduleRuleRecompile(mode: FilterSyncMode = FilterSyncMode.COMPILE_ONLY) {
         val trigger = onSyncRequested ?: return
-        syncDebounceJob?.cancel()
-        syncDebounceJob = viewModelScope.launch {
-            delay(250L)
-            trigger(compileOnly)
+        synchronized(syncLock) {
+            pendingSyncMode = mergeSyncMode(pendingSyncMode, mode)
+            syncDebounceJob?.cancel()
+            syncDebounceJob = viewModelScope.launch {
+                delay(250L)
+                val effectiveMode = synchronized(syncLock) {
+                    val m = pendingSyncMode ?: mode
+                    pendingSyncMode = null
+                    m
+                }
+                trigger(effectiveMode)
+            }
+        }
+    }
+
+    private fun mergeSyncMode(existing: FilterSyncMode?, incoming: FilterSyncMode): FilterSyncMode {
+        if (existing == null) return incoming
+        return when {
+            existing == FilterSyncMode.FULL_REFRESH || incoming == FilterSyncMode.FULL_REFRESH ->
+                FilterSyncMode.FULL_REFRESH
+            existing == FilterSyncMode.DOWNLOAD_MISSING || incoming == FilterSyncMode.DOWNLOAD_MISSING ->
+                FilterSyncMode.DOWNLOAD_MISSING
+            else -> FilterSyncMode.COMPILE_ONLY
         }
     }
 
@@ -683,8 +705,8 @@ class NullgateViewModel(
         database?.let { db ->
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { db.customRuleDao().upsert(nextRule) }
+                scheduleRuleRecompile(FilterSyncMode.COMPILE_ONLY)
             }
-            scheduleRuleRecompile(compileOnly = true)
         }
     }
 
@@ -723,8 +745,8 @@ class NullgateViewModel(
                         db.customRuleDao().deleteByDomain(undo.domain)
                     }
                 }
+                scheduleRuleRecompile(FilterSyncMode.COMPILE_ONLY)
             }
-            scheduleRuleRecompile(compileOnly = true)
         }
     }
 
@@ -791,10 +813,15 @@ class NullgateViewModel(
         }
         val enabled = newEnabled
         if (database != null && enabled != null) {
+            val mode = if (needsFreshDownload) {
+                FilterSyncMode.DOWNLOAD_MISSING
+            } else {
+                FilterSyncMode.COMPILE_ONLY
+            }
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { database.filterListDao().setEnabled(id, enabled) }
+                scheduleRuleRecompile(mode)
             }
-            scheduleRuleRecompile(compileOnly = !needsFreshDownload)
         }
     }
 
@@ -891,14 +918,19 @@ class NullgateViewModel(
                 entity != null -> {
                     viewModelScope.launch(Dispatchers.IO) {
                         runCatching { database.filterListDao().upsert(entity) }
+                        scheduleRuleRecompile(FilterSyncMode.DOWNLOAD_MISSING)
                     }
-                    scheduleRuleRecompile(compileOnly = false)
                 }
                 existingId != null -> {
+                    val mode = if (needsFreshDownload) {
+                        FilterSyncMode.DOWNLOAD_MISSING
+                    } else {
+                        FilterSyncMode.COMPILE_ONLY
+                    }
                     viewModelScope.launch(Dispatchers.IO) {
                         runCatching { database.filterListDao().setEnabled(existingId, true) }
+                        scheduleRuleRecompile(mode)
                     }
-                    scheduleRuleRecompile(compileOnly = !needsFreshDownload)
                 }
             }
         }
@@ -937,8 +969,8 @@ class NullgateViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { database.filterListDao().deleteById(removed.id) }
                 runCatching { onFilterListRemoved?.invoke(removed.id) }
+                scheduleRuleRecompile(FilterSyncMode.COMPILE_ONLY)
             }
-            scheduleRuleRecompile(compileOnly = true)
         }
     }
 
@@ -975,8 +1007,8 @@ class NullgateViewModel(
         if (database != null) {
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { database.customRuleDao().upsert(rule) }
+                scheduleRuleRecompile(FilterSyncMode.COMPILE_ONLY)
             }
-            scheduleRuleRecompile(compileOnly = true)
         }
     }
 
@@ -991,8 +1023,8 @@ class NullgateViewModel(
         if (database != null) {
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { database.customRuleDao().deleteByDomain(domain) }
+                scheduleRuleRecompile(FilterSyncMode.COMPILE_ONLY)
             }
-            scheduleRuleRecompile(compileOnly = true)
         }
     }
 
@@ -1049,8 +1081,8 @@ class NullgateViewModel(
         if (database != null && item != null) {
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { database.filterListDao().upsert(item) }
+                scheduleRuleRecompile(FilterSyncMode.DOWNLOAD_MISSING)
             }
-            scheduleRuleRecompile(compileOnly = false)
         }
     }
 
@@ -1059,6 +1091,10 @@ class NullgateViewModel(
         val enabledLists = _uiState.value.filterLists.filter { it.enabled }
         val firstList = enabledLists.firstOrNull()
         if (trigger != null) {
+            synchronized(syncLock) {
+                syncDebounceJob?.cancel()
+                pendingSyncMode = null
+            }
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(
@@ -1084,7 +1120,7 @@ class NullgateViewModel(
                     )
                 )
             }
-            trigger(false)
+            trigger(FilterSyncMode.FULL_REFRESH)
             return
         }
         viewModelScope.launch {

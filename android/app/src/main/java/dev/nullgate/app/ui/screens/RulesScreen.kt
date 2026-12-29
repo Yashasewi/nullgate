@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,6 +43,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -226,11 +228,14 @@ fun RulesScreen(
                         )
                         Box(
                             modifier = Modifier
+                                .offset(x = 8.dp)
                                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable(role = Role.Button) {
                                     showAddListForm = !showAddListForm
                                     addListError = null
-                                },
+                                }
+                                .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.CenterEnd
                         ) {
                             Text(
@@ -324,19 +329,21 @@ fun RulesScreen(
                         )
                     } else {
                         state.filterLists.forEachIndexed { idx, list ->
-                            if (idx > 0) {
-                                CalmHairline()
-                            }
-                            val isDownloadingThis = sync.isSyncing &&
-                                (sync.activeListId == list.id ||
-                                    (list.id in sync.pendingListIds && list.lastSyncedMs == 0L))
+                            key(list.id) {
+                                if (idx > 0) {
+                                    CalmHairline()
+                                }
+                                val isDownloadingThis = sync.isSyncing &&
+                                    (sync.activeListId == list.id ||
+                                        (list.id in sync.pendingListIds && list.lastSyncedMs == 0L))
 
-                            YourFilterListRow(
-                                list = list,
-                                isDownloading = isDownloadingThis,
-                                onToggle = { onToggleFilterList(list.id) },
-                                onRemove = { onRemoveFilterList(list.id) }
-                            )
+                                YourFilterListRow(
+                                    list = list,
+                                    isDownloading = isDownloadingThis,
+                                    onToggle = { onToggleFilterList(list.id) },
+                                    onRemove = { onRemoveFilterList(list.id) }
+                                )
+                            }
                         }
                     }
                 }
@@ -395,26 +402,28 @@ fun RulesScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     visibleSuggestions.forEachIndexed { idx, suggestion ->
-                        if (idx > 0) {
-                            CalmHairline()
-                        }
-                        val targetUrl = SuggestedFilterCatalog.normalizedUrl(suggestion.url)
-                        val existing = state.filterLists.firstOrNull {
-                            it.id == suggestion.id || SuggestedFilterCatalog.normalizedUrl(it.url) == targetUrl
-                        }
-                        val isDownloadingThis = sync.isSyncing &&
-                            (sync.activeListId == suggestion.id ||
-                                (suggestion.id in sync.pendingListIds && existing?.lastSyncedMs == 0L))
-                        val isAddedAndActive = existing != null && existing.enabled && !isDownloadingThis
-                        val isAddedButPaused = existing != null && !existing.enabled && !isDownloadingThis
+                        key(suggestion.id) {
+                            if (idx > 0) {
+                                CalmHairline()
+                            }
+                            val targetUrl = SuggestedFilterCatalog.normalizedUrl(suggestion.url)
+                            val existing = state.filterLists.firstOrNull {
+                                it.id == suggestion.id || SuggestedFilterCatalog.normalizedUrl(it.url) == targetUrl
+                            }
+                            val isDownloadingThis = sync.isSyncing &&
+                                (sync.activeListId == suggestion.id ||
+                                    (suggestion.id in sync.pendingListIds && existing?.lastSyncedMs == 0L))
+                            val isAddedAndActive = existing != null && existing.enabled && !isDownloadingThis
+                            val isAddedButPaused = existing != null && !existing.enabled && !isDownloadingThis
 
-                        SuggestedListRow(
-                            suggestion = suggestion,
-                            isDownloading = isDownloadingThis,
-                            isAddedAndActive = isAddedAndActive,
-                            isAddedButPaused = isAddedButPaused,
-                            onAdd = { onAddSuggestedList(suggestion) }
-                        )
+                            SuggestedListRow(
+                                suggestion = suggestion,
+                                isDownloading = isDownloadingThis,
+                                isAddedAndActive = isAddedAndActive,
+                                isAddedButPaused = isAddedButPaused,
+                                onAdd = { onAddSuggestedList(suggestion) }
+                            )
+                        }
                     }
                 }
 
@@ -542,51 +551,55 @@ fun RulesScreen(
                             if (state.customRules.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(12.dp))
                                 state.customRules.forEachIndexed { idx, rule ->
-                                    if (idx > 0) {
-                                        CalmHairline()
-                                    }
-                                    val isAllow = rule.action == "allow"
-                                    val displayName = if (rule.wildcard) "*.${rule.domain}" else rule.domain
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(vertical = 4.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = displayName,
-                                                style = NullgateTextStyles.RowTitle,
-                                                color = colors.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = if (isAllow) "Allowed" else "Blocked",
-                                                style = NullgateTextStyles.Caption,
-                                                color = if (isAllow) colors.emerald else colors.coral
-                                            )
+                                    key(rule.domain) {
+                                        if (idx > 0) {
+                                            CalmHairline()
                                         }
-
-                                        Box(
+                                        val isAllow = rule.action == "allow"
+                                        val displayName = if (rule.wildcard) "*.${rule.domain}" else rule.domain
+                                        Row(
                                             modifier = Modifier
-                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                                .semantics { contentDescription = "Remove $displayName" }
-                                                .clickable(role = Role.Button) { onRemoveCustomRule(rule.domain) }
-                                                .padding(start = 12.dp),
-                                            contentAlignment = Alignment.CenterEnd
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = "Remove",
-                                                style = NullgateTextStyles.ButtonSmall,
-                                                color = colors.textMuted
-                                            )
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(vertical = 4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = displayName,
+                                                    style = NullgateTextStyles.RowTitle,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (isAllow) "Allowed" else "Blocked",
+                                                    style = NullgateTextStyles.Caption,
+                                                    color = if (isAllow) colors.emerald else colors.coral
+                                                )
+                                            }
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = 8.dp)
+                                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .semantics { contentDescription = "Remove $displayName" }
+                                                    .clickable(role = Role.Button) { onRemoveCustomRule(rule.domain) }
+                                                    .padding(horizontal = 8.dp),
+                                                contentAlignment = Alignment.CenterEnd
+                                            ) {
+                                                Text(
+                                                    text = "Remove",
+                                                    style = NullgateTextStyles.ButtonSmall,
+                                                    color = colors.textMuted
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -831,10 +844,12 @@ private fun YourFilterListRow(
         AnimatedVisibility(visible = !list.enabled) {
             Box(
                 modifier = Modifier
+                    .offset(x = (-8).dp)
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .semantics { contentDescription = "Remove ${list.name}" }
                     .clickable(role = Role.Button, onClick = onRemove)
-                    .padding(end = 12.dp),
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
@@ -920,10 +935,12 @@ private fun SuggestedListRow(
                 val actionLabel = if (isAddedButPaused) "Enable" else "Add"
                 Box(
                     modifier = Modifier
+                        .offset(x = 8.dp)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .semantics { contentDescription = "$actionLabel ${suggestion.name}" }
                         .clickable(role = Role.Button, onClick = onAdd)
-                        .padding(start = 12.dp),
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterEnd
                 ) {
                     Text(
@@ -948,6 +965,7 @@ private fun SuggestedCategoryPill(
     Box(
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
             .semantics { selected = isSelected }
             .clickable(role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center

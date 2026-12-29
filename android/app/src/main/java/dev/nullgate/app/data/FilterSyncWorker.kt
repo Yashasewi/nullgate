@@ -20,6 +20,8 @@ import dev.nullgate.app.vpn.CustomRuleDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.NullgateVpnService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -28,6 +30,12 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
+
+enum class FilterSyncMode {
+    FULL_REFRESH,
+    DOWNLOAD_MISSING,
+    COMPILE_ONLY
+}
 
 @Serializable
 data class DbCompileMeta(
@@ -48,7 +56,14 @@ class FilterSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            runSyncLocked()
+        }
+    }
+
+    private suspend fun runSyncLocked(): Result {
         val compileOnly = inputData.getBoolean(KEY_COMPILE_ONLY, false)
+        val onlyMissing = inputData.getBoolean(KEY_ONLY_MISSING, false)
         val db = NullgateDatabase.getInstance(applicationContext)
         val filterDao = db.filterListDao()
         val ruleDao = db.customRuleDao()
@@ -67,7 +82,8 @@ class FilterSyncWorker(
         val downloadTargetIds = enabledLists
             .filter { list ->
                 val outFile = File(listsDir, "list_${list.id}.txt")
-                !compileOnly || !outFile.exists() || outFile.length() == 0L
+                val missingCache = !outFile.exists() || outFile.length() == 0L
+                if (compileOnly || onlyMissing) missingCache else true
             }
             .map { it.id }
             .toSet()
@@ -123,7 +139,7 @@ class FilterSyncWorker(
         // Never overwrite an existing database with an empty one if all downloads failed offline
         if (enabledLists.isNotEmpty() && compileEntries.isEmpty() && customRules.isEmpty()) {
             Log.w(TAG, "No filter list files available after sync attempt; scheduling retry")
-            return@withContext Result.retry()
+            return Result.retry()
         }
 
         setProgress(
@@ -158,12 +174,12 @@ class FilterSyncWorker(
 
         if (!compiled.ok) {
             Log.e(TAG, "Native compileLists failed: ${compiled.error}")
-            return@withContext Result.retry()
+            return Result.retry()
         }
 
         Log.i(
             TAG,
-            "Compiled rules.ngdb: rules=${compiled.rules}, bytes=${compiled.fileBytes}, compileMs=${compiled.compileMs}, downloadsOk=$downloadSuccessCount/${enabledLists.size}"
+            "Compiled rules.ngdb: rules=${compiled.rules}, bytes=${compiled.fileBytes}, compileMs=${compiled.compileMs}, downloadsOk=$downloadSuccessCount/$totalDownloads"
         )
 
         writeDbMeta(
@@ -197,7 +213,7 @@ class FilterSyncWorker(
             runCatching { applicationContext.startService(reloadIntent) }
         }
 
-        Result.success(
+        return Result.success(
             workDataOf(
                 KEY_COMPILED_RULES to compiled.rules,
                 KEY_COMPILED_BYTES to compiled.fileBytes,
@@ -246,23 +262,28 @@ class FilterSyncWorker(
                     )
                 }
                 HttpURLConnection.HTTP_OK -> {
-                    val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+                    val tmpFile = File(targetFile.parentFile, "${targetFile.name}.${id}.tmp")
                     var lines = 0
-                    conn.inputStream.bufferedReader().use { reader ->
-                        tmpFile.bufferedWriter().use { writer ->
-                            reader.forEachLine { line ->
-                                writer.write(line)
-                                writer.newLine()
-                                val t = line.trim()
-                                if (t.isNotEmpty() && !t.startsWith("#") && !t.startsWith("!") && !t.startsWith("[")) {
-                                    lines++
+                    try {
+                        conn.inputStream.bufferedReader().use { reader ->
+                            tmpFile.bufferedWriter().use { writer ->
+                                reader.forEachLine { line ->
+                                    writer.write(line)
+                                    writer.newLine()
+                                    val t = line.trim()
+                                    if (t.isNotEmpty() && !t.startsWith("#") && !t.startsWith("!") && !t.startsWith("[")) {
+                                        lines++
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (!tmpFile.renameTo(targetFile)) {
-                        tmpFile.copyTo(targetFile, overwrite = true)
-                        tmpFile.delete()
+                        if (!tmpFile.renameTo(targetFile)) {
+                            tmpFile.copyTo(targetFile, overwrite = true)
+                            tmpFile.delete()
+                        }
+                    } catch (e: Exception) {
+                        runCatching { tmpFile.delete() }
+                        throw e
                     }
                     val newEtag = conn.getHeaderField("ETag")
                     val newLastMod = conn.getHeaderField("Last-Modified")
@@ -289,11 +310,13 @@ class FilterSyncWorker(
 
     companion object {
         private const val TAG = "NullgateSync"
+        private val syncMutex = Mutex()
         const val NGDB_FILENAME = "rules.ngdb"
         private const val DB_META_FILENAME = "nullgate_db_meta.json"
         const val PERIODIC_WORK_NAME = "nullgate_periodic_filter_sync"
         const val IMMEDIATE_WORK_NAME = "nullgate_immediate_filter_sync"
         const val KEY_COMPILE_ONLY = "compile_only"
+        const val KEY_ONLY_MISSING = "only_missing"
         const val KEY_COMPILED_RULES = "compiled_rules"
         const val KEY_COMPILED_BYTES = "compiled_bytes"
         const val KEY_COMPILE_MS = "compile_ms"
@@ -322,16 +345,21 @@ class FilterSyncWorker(
             runCatching {
                 val appContext = context.applicationContext ?: context
                 val target = File(appContext.filesDir, DB_META_FILENAME)
-                val tmp = File(appContext.filesDir, "$DB_META_FILENAME.tmp")
+                val tmp = File(appContext.filesDir, "$DB_META_FILENAME.${System.nanoTime()}.tmp")
                 val bytes = NativeBridge.json.encodeToString(meta).toByteArray(Charsets.UTF_8)
-                FileOutputStream(tmp).use { out ->
-                    out.write(bytes)
-                    out.flush()
-                    runCatching { out.fd.sync() }
-                }
-                if (!tmp.renameTo(target)) {
-                    target.writeBytes(bytes)
-                    tmp.delete()
+                try {
+                    FileOutputStream(tmp).use { out ->
+                        out.write(bytes)
+                        out.flush()
+                        runCatching { out.fd.sync() }
+                    }
+                    if (!tmp.renameTo(target)) {
+                        target.writeBytes(bytes)
+                        tmp.delete()
+                    }
+                } catch (e: Exception) {
+                    runCatching { tmp.delete() }
+                    throw e
                 }
             }
         }
@@ -351,6 +379,7 @@ class FilterSyncWorker(
                 .setRequiresBatteryNotLow(true)
                 .build()
             val req = PeriodicWorkRequestBuilder<FilterSyncWorker>(24, TimeUnit.HOURS)
+                .setInitialDelay(24, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
@@ -360,13 +389,26 @@ class FilterSyncWorker(
             )
         }
 
-        fun enqueueImmediate(context: Context) {
+        fun enqueue(context: Context, mode: FilterSyncMode) {
+            when (mode) {
+                FilterSyncMode.FULL_REFRESH -> enqueueImmediate(context, onlyMissing = false)
+                FilterSyncMode.DOWNLOAD_MISSING -> enqueueImmediate(context, onlyMissing = true)
+                FilterSyncMode.COMPILE_ONLY -> enqueueCompileOnly(context)
+            }
+        }
+
+        fun enqueueImmediate(context: Context, onlyMissing: Boolean = false) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
             val req = OneTimeWorkRequestBuilder<FilterSyncWorker>()
                 .setConstraints(constraints)
-                .setInputData(workDataOf(KEY_COMPILE_ONLY to false))
+                .setInputData(
+                    workDataOf(
+                        KEY_COMPILE_ONLY to false,
+                        KEY_ONLY_MISSING to onlyMissing
+                    )
+                )
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 IMMEDIATE_WORK_NAME,
@@ -377,7 +419,12 @@ class FilterSyncWorker(
 
         fun enqueueCompileOnly(context: Context) {
             val req = OneTimeWorkRequestBuilder<FilterSyncWorker>()
-                .setInputData(workDataOf(KEY_COMPILE_ONLY to true))
+                .setInputData(
+                    workDataOf(
+                        KEY_COMPILE_ONLY to true,
+                        KEY_ONLY_MISSING to true
+                    )
+                )
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 IMMEDIATE_WORK_NAME,

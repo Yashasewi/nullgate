@@ -122,12 +122,8 @@ class MainActivity : ComponentActivity() {
                         onConfigApplied = { config, rebuildTunnel ->
                             syncLiveVpnConfig(config, rebuildTunnel)
                         },
-                        onSyncRequested = { compileOnly ->
-                            if (compileOnly) {
-                                FilterSyncWorker.enqueueCompileOnly(applicationContext)
-                            } else {
-                                FilterSyncWorker.enqueueImmediate(applicationContext)
-                            }
+                        onSyncRequested = { mode ->
+                            FilterSyncWorker.enqueue(applicationContext, mode)
                         },
                         onReadLiveStats = {
                             NullgateVpnService.readLiveStatsSnapshot(applicationContext) to
@@ -258,7 +254,19 @@ class MainActivity : ComponentActivity() {
                     .collect { infos ->
                         val info = infos.firstOrNull() ?: return@collect
                         when (info.state) {
-                            WorkInfo.State.ENQUEUED,
+                            WorkInfo.State.ENQUEUED -> {
+                                if (info.runAttemptCount > 0) {
+                                    // Retry backoff after a transient failure: don't stall UI progress or disable Refresh.
+                                    seenActiveWorkIds.remove(info.id)
+                                    viewModel.onWorkSyncStateChanged(isSyncing = false)
+                                } else {
+                                    seenActiveWorkIds.add(info.id)
+                                    viewModel.onWorkSyncStateChanged(
+                                        isSyncing = true,
+                                        stage = SyncStage.PREPARING
+                                    )
+                                }
+                            }
                             WorkInfo.State.RUNNING -> {
                                 seenActiveWorkIds.add(info.id)
                                 val p = info.progress

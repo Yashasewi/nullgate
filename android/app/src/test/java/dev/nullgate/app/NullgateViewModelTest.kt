@@ -2,6 +2,7 @@ package dev.nullgate.app
 
 import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.BlockMode
+import dev.nullgate.app.data.FilterSyncMode
 import dev.nullgate.app.data.InstalledAppRecord
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
@@ -471,9 +472,9 @@ class NullgateViewModelTest {
 
     @Test
     fun syncProgressLifecycle_reportsDownloadCompileReloadAndCompletion() {
-        var syncRequests = 0
+        val requestedModes = mutableListOf<FilterSyncMode>()
         val vm = NullgateViewModel(
-            onSyncRequested = { syncRequests++ },
+            onSyncRequested = { requestedModes += it },
             autoStartClock = false
         )
 
@@ -547,9 +548,9 @@ class NullgateViewModelTest {
         )
         assertNull(vm.uiState.value.transientMessage)
 
-        // Manual refresh triggers sync callback and sets downloading state immediately
+        // Manual refresh triggers full refresh callback and sets downloading state immediately
         vm.triggerFilterSync()
-        assertEquals(1, syncRequests)
+        assertEquals(listOf(FilterSyncMode.FULL_REFRESH), requestedModes)
         assertTrue(vm.uiState.value.syncProgress.isSyncing)
     }
 }
