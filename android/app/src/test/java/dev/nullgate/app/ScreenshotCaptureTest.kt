@@ -14,12 +14,16 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import dev.nullgate.app.data.AutoSyncInterval
+import dev.nullgate.app.data.CustomRuleEntity
+import dev.nullgate.app.data.NullgateBackupCodec
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.SuggestedFilterCatalog
 import dev.nullgate.app.data.ThemeMode
+import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
@@ -707,5 +711,109 @@ class ScreenshotCaptureTest {
         assertTrue(exportFileTapped)
         assertTrue(importFileTapped)
         composeRule.onNodeWithText("Apply backup").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsAdvanced_pasteJsonIsHeightCappedAndKeepsApplyBackupVisible() {
+        val largeBackupJson = NullgateBackupCodec.encodeFullBackup(
+            config = NullgateConfig(
+                upstreamPreset = UpstreamPreset.QUAD9_DOH,
+                autoSyncInterval = AutoSyncInterval.THREE_DAYS,
+                autoSyncWifiOnly = false,
+                themeMode = ThemeMode.DARK,
+                firstRunBannerDismissed = true
+            ),
+            filterLists = listOf(
+                SuggestedFilterCatalog.OISD_BIG.toEntity(enabled = true),
+                SuggestedFilterCatalog.STEVEN_BLACK.toEntity(enabled = true),
+                SuggestedFilterCatalog.HAGEZI_ULTIMATE.toEntity(enabled = false)
+            ),
+            customRules = listOf(
+                CustomRuleEntity(domain = "ads.example.com", action = "deny", wildcard = true, note = "Tracker"),
+                CustomRuleEntity(domain = "telemetry.example.org", action = "deny", wildcard = true, note = "Telemetry"),
+                CustomRuleEntity(domain = "metrics.example.net", action = "deny", wildcard = false, note = "Metrics"),
+                CustomRuleEntity(domain = "auth.example.com", action = "allow", wildcard = false, note = "Keep sign-in working")
+            ),
+            exportedAtMs = 1_767_052_800_000L
+        )
+        assertTrue("Expected multi-kilobyte backup JSON, got ${largeBackupJson.length} chars", largeBackupJson.length > 1_800)
+
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.SETTINGS
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Advanced").performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        repeat(6) {
+            composeRule.onNode(hasScrollAction()).performTouchInput {
+                swipeUp(startY = bottom * 0.82f, endY = top + 60f)
+            }
+            composeRule.waitForIdle()
+        }
+
+        composeRule.onNodeWithText("Paste JSON").performClick()
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Import backup JSON")
+            .performTextReplacement(largeBackupJson)
+        composeRule.waitForIdle()
+
+        val density = composeRule.activity.resources.displayMetrics.density
+        val fieldBounds = composeRule.onNodeWithContentDescription("Import backup JSON")
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val fieldHeightDp = fieldBounds.height / density
+        assertTrue(
+            "Expected Paste JSON field height to stay compact (<= 170dp), got ${fieldHeightDp}dp",
+            fieldHeightDp in 60f..170f
+        )
+
+        composeRule.onNodeWithContentDescription("Import backup JSON").assertIsDisplayed()
+        composeRule.onNodeWithText("Apply backup").assertIsDisplayed()
+
+        val decorView: View = composeRule.activity.window.decorView
+        val width = decorView.width.coerceAtLeast(1080)
+        val height = decorView.height.coerceAtLeast(2400)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnUiThread {
+            val canvas = Canvas(bitmap)
+            decorView.draw(canvas)
+        }
+        val outFile = File(screenshotDir(), "13-settings-backup-paste-dark.png")
+        FileOutputStream(outFile).use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        bitmap.recycle()
+        assertTrue("Screenshot missing: ${outFile.absolutePath}", outFile.exists())
+        assertTrue("Screenshot unexpectedly tiny: ${outFile.length()} bytes", outFile.length() > 15_000L)
+
+        composeRule.onNodeWithText("Apply backup").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(vm.uiState.value.config.upstreamPreset == UpstreamPreset.QUAD9_DOH)
+        assertTrue(vm.uiState.value.config.autoSyncInterval == AutoSyncInterval.THREE_DAYS)
+        assertTrue(!vm.uiState.value.config.autoSyncWifiOnly)
     }
 }

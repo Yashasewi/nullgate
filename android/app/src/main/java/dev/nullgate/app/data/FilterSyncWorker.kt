@@ -13,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import dev.nullgate.app.BuildConfig
 import dev.nullgate.app.vpn.CompileListEntryDto
 import dev.nullgate.app.vpn.CompileResultDto
 import dev.nullgate.app.vpn.CompileSpecDto
@@ -376,7 +377,7 @@ class FilterSyncWorker(
                 connectTimeout = 12_000
                 readTimeout = 20_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Nullgate/0.3.0 (Android; On-Device DNS)")
+                setRequestProperty("User-Agent", "Nullgate/${BuildConfig.VERSION_NAME} (Android; On-Device DNS)")
                 if (!etag.isNullOrBlank() && targetFile.exists()) {
                     setRequestProperty("If-None-Match", etag)
                 }
