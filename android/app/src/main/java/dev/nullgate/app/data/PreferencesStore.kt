@@ -144,6 +144,13 @@ enum class AppFilterMode(val label: String) {
 }
 
 @Serializable
+enum class AutoSyncInterval(val hours: Long, val label: String) {
+    DAILY(24L, "Daily"),
+    THREE_DAYS(72L, "3 days"),
+    WEEKLY(168L, "Weekly")
+}
+
+@Serializable
 data class NullgateConfig(
     val schemaVersion: Int = 1,
     val upstreamPreset: UpstreamPreset = UpstreamPreset.CLOUDFLARE_DOH,
@@ -169,7 +176,9 @@ data class NullgateConfig(
     val appFilterMode: AppFilterMode = AppFilterMode.PROTECT_ALL_EXCEPT,
     val bypassedPackages: Set<String> = emptySet(),
     val allowedPackages: Set<String> = emptySet(),
-    val startOnBoot: Boolean = false
+    val startOnBoot: Boolean = false,
+    val autoSyncInterval: AutoSyncInterval = AutoSyncInterval.DAILY,
+    val autoSyncWifiOnly: Boolean = true
 ) {
     fun toEngineConfigDto(): EngineConfigDto {
         val isCustom = upstreamPreset == UpstreamPreset.CUSTOM
@@ -258,6 +267,8 @@ class PreferencesStore(private val context: Context) {
         val BYPASSED_PACKAGES = stringSetPreferencesKey("bypassed_packages")
         val ALLOWED_PACKAGES = stringSetPreferencesKey("allowed_packages")
         val START_ON_BOOT = booleanPreferencesKey("start_on_boot")
+        val AUTO_SYNC_INTERVAL = stringPreferencesKey("auto_sync_interval")
+        val AUTO_SYNC_WIFI_ONLY = booleanPreferencesKey("auto_sync_wifi_only")
     }
 
     val configFlow: Flow<NullgateConfig> = context.nullgateDataStore.data.map { prefs ->
@@ -293,7 +304,11 @@ class PreferencesStore(private val context: Context) {
                 ?: AppFilterMode.PROTECT_ALL_EXCEPT,
             bypassedPackages = prefs[Keys.BYPASSED_PACKAGES] ?: emptySet(),
             allowedPackages = prefs[Keys.ALLOWED_PACKAGES] ?: emptySet(),
-            startOnBoot = prefs[Keys.START_ON_BOOT] ?: false
+            startOnBoot = prefs[Keys.START_ON_BOOT] ?: false,
+            autoSyncInterval = prefs[Keys.AUTO_SYNC_INTERVAL]
+                ?.let { runCatching { AutoSyncInterval.valueOf(it) }.getOrNull() }
+                ?: AutoSyncInterval.DAILY,
+            autoSyncWifiOnly = prefs[Keys.AUTO_SYNC_WIFI_ONLY] ?: true
         )
     }
 
@@ -330,6 +345,8 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.BYPASSED_PACKAGES] = config.bypassedPackages
             prefs[Keys.ALLOWED_PACKAGES] = config.allowedPackages
             prefs[Keys.START_ON_BOOT] = config.startOnBoot
+            prefs[Keys.AUTO_SYNC_INTERVAL] = config.autoSyncInterval.name
+            prefs[Keys.AUTO_SYNC_WIFI_ONLY] = config.autoSyncWifiOnly
         }
         writeCrossProcessSnapshot(context, config)
     }

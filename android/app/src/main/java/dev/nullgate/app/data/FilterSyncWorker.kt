@@ -21,19 +21,30 @@ import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.NullgateVpnService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 enum class FilterSyncMode {
     FULL_REFRESH,
@@ -87,42 +98,92 @@ class FilterSyncWorker(
         val failedListNames = mutableListOf<String>()
         val failedListIds = mutableListOf<Int>()
 
-        val downloadTargetIds = enabledLists
-            .filter { list ->
-                val outFile = File(listsDir, "list_${list.id}.txt")
-                val missingCache = !outFile.exists() || outFile.length() == 0L
-                if (compileOnly || onlyMissing) missingCache else true
+        val listsToDownload = enabledLists.filter { list ->
+            val outFile = File(listsDir, "list_${list.id}.txt")
+            val missingCache = !outFile.exists() || outFile.length() == 0L
+            if (compileOnly || onlyMissing) missingCache else true
+        }
+        val totalDownloads = listsToDownload.size
+
+        val outcomesById = if (listsToDownload.isNotEmpty()) {
+            val semaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+            val activeLists = ConcurrentHashMap<Int, String>()
+            val completedDownloads = AtomicInteger(0)
+            val downloadedBytes = AtomicLong(0L)
+            val lastProgressEmitMs = AtomicLong(0L)
+            val progressMutex = Mutex()
+
+            suspend fun emitDownloadProgress(force: Boolean = false) {
+                val nowMs = System.currentTimeMillis()
+                if (!force && nowMs - lastProgressEmitMs.get() < PROGRESS_EMIT_INTERVAL_MS) return
+                progressMutex.withLock {
+                    val lockedNow = System.currentTimeMillis()
+                    if (!force && lockedNow - lastProgressEmitMs.get() < PROGRESS_EMIT_INTERVAL_MS) {
+                        return
+                    }
+                    lastProgressEmitMs.set(lockedNow)
+                    val activeSnapshot = activeLists.entries.sortedBy { it.key }
+                    val primary = activeSnapshot.firstOrNull()
+                    setProgress(
+                        workDataOf(
+                            KEY_PROGRESS_STAGE to STAGE_DOWNLOADING,
+                            KEY_PROGRESS_LIST_ID to (primary?.key ?: -1),
+                            KEY_PROGRESS_LIST_NAME to (primary?.value ?: ""),
+                            KEY_PROGRESS_ACTIVE_COUNT to activeSnapshot.size,
+                            KEY_PROGRESS_ACTIVE_IDS to activeSnapshot.map { it.key }.toIntArray(),
+                            KEY_PROGRESS_BYTES to downloadedBytes.get(),
+                            KEY_PROGRESS_COMPLETED to completedDownloads.get(),
+                            KEY_PROGRESS_TOTAL to totalDownloads,
+                            KEY_PROGRESS_COMPILE_ONLY to false
+                        )
+                    )
+                }
             }
-            .map { it.id }
-            .toSet()
-        val totalDownloads = downloadTargetIds.size
-        var downloadIndex = 0
+
+            coroutineScope {
+                listsToDownload.map { list ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            if (isStopped || !currentCoroutineContext().isActive) {
+                                throw CancellationException("FilterSyncWorker stopped")
+                            }
+                            val outFile = File(listsDir, "list_${list.id}.txt")
+                            activeLists[list.id] = list.name
+                            emitDownloadProgress(force = true)
+                            try {
+                                val outcome = downloadWithConditionalHeaders(
+                                    urlStr = list.url,
+                                    targetFile = outFile,
+                                    etag = list.etag,
+                                    lastModified = list.lastModified,
+                                    onBytesDelta = { delta ->
+                                        if (delta > 0L) {
+                                            downloadedBytes.addAndGet(delta)
+                                            emitDownloadProgress(force = false)
+                                        }
+                                    }
+                                )
+                                list.id to outcome
+                            } finally {
+                                activeLists.remove(list.id)
+                                completedDownloads.incrementAndGet()
+                                emitDownloadProgress(force = true)
+                            }
+                        }
+                    }
+                }.awaitAll().toMap()
+            }
+        } else {
+            emptyMap()
+        }
 
         for (list in enabledLists) {
             if (isStopped || !currentCoroutineContext().isActive) {
                 throw CancellationException("FilterSyncWorker stopped")
             }
             val outFile = File(listsDir, "list_${list.id}.txt")
-            val shouldDownload = list.id in downloadTargetIds
-            if (shouldDownload) {
-                setProgress(
-                    workDataOf(
-                        KEY_PROGRESS_STAGE to STAGE_DOWNLOADING,
-                        KEY_PROGRESS_LIST_ID to list.id,
-                        KEY_PROGRESS_LIST_NAME to list.name,
-                        KEY_PROGRESS_COMPLETED to downloadIndex,
-                        KEY_PROGRESS_TOTAL to totalDownloads,
-                        KEY_PROGRESS_COMPILE_ONLY to false
-                    )
-                )
-                val downloadResult = downloadWithConditionalHeaders(
-                    urlStr = list.url,
-                    targetFile = outFile,
-                    etag = list.etag,
-                    lastModified = list.lastModified
-                )
-                downloadIndex++
-
+            val downloadResult = outcomesById[list.id]
+            if (downloadResult != null) {
                 if (downloadResult.ok) {
                     downloadSuccessCount++
                     val updated = list.copy(
@@ -135,7 +196,8 @@ class FilterSyncWorker(
                 } else {
                     failedListNames += list.name
                     failedListIds += list.id
-                    Log.w(TAG, "Failed downloading list ${list.name} (${list.url})")
+                    val reason = if (downloadResult.timedOut) "timed out after ${DOWNLOAD_TOTAL_TIMEOUT_MS / 1000L}s" else "download failed"
+                    Log.w(TAG, "Failed downloading list ${list.name} (${list.url}): $reason")
                 }
             }
 
@@ -245,20 +307,64 @@ class FilterSyncWorker(
     private data class DownloadOutcome(
         val ok: Boolean,
         val notModified: Boolean = false,
+        val timedOut: Boolean = false,
         val etag: String? = null,
         val lastModified: String? = null,
         val lineCount: Int = 0
     )
 
+    private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+        var bytesRead: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b != -1) bytesRead++
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) bytesRead += n.toLong()
+            return n
+        }
+    }
+
     private suspend fun downloadWithConditionalHeaders(
         urlStr: String,
         targetFile: File,
         etag: String?,
-        lastModified: String?
+        lastModified: String?,
+        onBytesDelta: suspend (Long) -> Unit = {}
     ): DownloadOutcome {
         if (isStopped || !currentCoroutineContext().isActive) {
             throw CancellationException("FilterSyncWorker stopped before download")
         }
+        val timedOutcome = withTimeoutOrNull(DOWNLOAD_TOTAL_TIMEOUT_MS) {
+            downloadWithConditionalHeadersInner(
+                urlStr = urlStr,
+                targetFile = targetFile,
+                etag = etag,
+                lastModified = lastModified,
+                deadlineMs = System.currentTimeMillis() + DOWNLOAD_TOTAL_TIMEOUT_MS,
+                onBytesDelta = onBytesDelta
+            )
+        }
+        if (timedOutcome != null) return timedOutcome
+        if (isStopped || !currentCoroutineContext().isActive) {
+            throw CancellationException("FilterSyncWorker stopped")
+        }
+        return DownloadOutcome(ok = false, timedOut = true)
+    }
+
+    private suspend fun downloadWithConditionalHeadersInner(
+        urlStr: String,
+        targetFile: File,
+        etag: String?,
+        lastModified: String?,
+        deadlineMs: Long,
+        onBytesDelta: suspend (Long) -> Unit
+    ): DownloadOutcome {
         var conn: HttpURLConnection? = null
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) {
@@ -296,8 +402,11 @@ class FilterSyncWorker(
                 HttpURLConnection.HTTP_OK -> {
                     val tmpFile = File(targetFile.parentFile, "${targetFile.name}.${id}.${System.nanoTime()}.tmp")
                     var lines = 0
+                    var lastReportedBytes = 0L
+                    var lastCheckMs = System.currentTimeMillis()
                     try {
-                        activeConn.inputStream.bufferedReader().use { reader ->
+                        val countingStream = CountingInputStream(activeConn.inputStream)
+                        countingStream.bufferedReader().use { reader ->
                             tmpFile.bufferedWriter().use { writer ->
                                 while (true) {
                                     if (isStopped || !currentCoroutineContext().isActive) {
@@ -310,6 +419,22 @@ class FilterSyncWorker(
                                     if (t.isNotEmpty() && !t.startsWith("#") && !t.startsWith("!") && !t.startsWith("[")) {
                                         lines++
                                     }
+                                    val totalRead = countingStream.bytesRead
+                                    val delta = totalRead - lastReportedBytes
+                                    val nowMs = System.currentTimeMillis()
+                                    if (nowMs > deadlineMs) {
+                                        runCatching { tmpFile.delete() }
+                                        return DownloadOutcome(ok = false, timedOut = true)
+                                    }
+                                    if (delta >= PROGRESS_BYTE_CHUNK || (delta > 0L && nowMs - lastCheckMs >= PROGRESS_EMIT_INTERVAL_MS)) {
+                                        lastReportedBytes = totalRead
+                                        lastCheckMs = nowMs
+                                        onBytesDelta(delta)
+                                    }
+                                }
+                                val remainingDelta = countingStream.bytesRead - lastReportedBytes
+                                if (remainingDelta > 0L) {
+                                    onBytesDelta(remainingDelta)
                                 }
                             }
                         }
@@ -356,6 +481,10 @@ class FilterSyncWorker(
     companion object {
         private const val TAG = "NullgateSync"
         private val syncMutex = Mutex()
+        const val MAX_CONCURRENT_DOWNLOADS = 3
+        const val DOWNLOAD_TOTAL_TIMEOUT_MS = 90_000L
+        private const val PROGRESS_EMIT_INTERVAL_MS = 450L
+        private const val PROGRESS_BYTE_CHUNK = 32_768L
         const val NGDB_FILENAME = "rules.ngdb"
         private const val DB_META_FILENAME = "nullgate_db_meta.json"
         const val PERIODIC_WORK_NAME = "nullgate_periodic_filter_sync"
@@ -372,6 +501,9 @@ class FilterSyncWorker(
         const val KEY_PROGRESS_STAGE = "progress_stage"
         const val KEY_PROGRESS_LIST_ID = "progress_list_id"
         const val KEY_PROGRESS_LIST_NAME = "progress_list_name"
+        const val KEY_PROGRESS_ACTIVE_COUNT = "progress_active_count"
+        const val KEY_PROGRESS_ACTIVE_IDS = "progress_active_ids"
+        const val KEY_PROGRESS_BYTES = "progress_bytes"
         const val KEY_PROGRESS_COMPLETED = "progress_completed"
         const val KEY_PROGRESS_TOTAL = "progress_total"
         const val KEY_PROGRESS_COMPILE_ONLY = "progress_compile_only"
@@ -421,18 +553,29 @@ class FilterSyncWorker(
             }.getOrNull()
         }
 
-        fun schedulePeriodic(context: Context) {
+        fun schedulePeriodic(
+            context: Context,
+            interval: AutoSyncInterval = AutoSyncInterval.DAILY,
+            wifiOnly: Boolean = true,
+            replaceExisting: Boolean = false
+        ) {
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.UNMETERED)
+                .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresBatteryNotLow(true)
                 .build()
-            val req = PeriodicWorkRequestBuilder<FilterSyncWorker>(24, TimeUnit.HOURS)
-                .setInitialDelay(24, TimeUnit.HOURS)
+            val repeatHours = interval.hours.coerceIn(12L, 168L)
+            val req = PeriodicWorkRequestBuilder<FilterSyncWorker>(repeatHours, TimeUnit.HOURS)
+                .setInitialDelay(repeatHours, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
+            val policy = if (replaceExisting) {
+                ExistingPeriodicWorkPolicy.UPDATE
+            } else {
+                ExistingPeriodicWorkPolicy.KEEP
+            }
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                policy,
                 req
             )
         }

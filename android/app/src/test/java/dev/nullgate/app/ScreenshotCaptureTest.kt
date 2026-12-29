@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import dev.nullgate.app.data.AutoSyncInterval
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.SuggestedFilterCatalog
 import dev.nullgate.app.data.ThemeMode
@@ -295,7 +296,7 @@ class ScreenshotCaptureTest {
         val lists = listOf(
             SuggestedFilterCatalog.OISD_BIG.toEntity(enabled = true).copy(ruleCount = 220_418, lastSyncedMs = recentSyncMs),
             SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.toEntity(enabled = true).copy(ruleCount = 0, lastSyncedMs = 0L),
-            SuggestedFilterCatalog.STEVEN_BLACK.toEntity(enabled = false).copy(ruleCount = 85_210, lastSyncedMs = recentSyncMs)
+            SuggestedFilterCatalog.STEVEN_BLACK.toEntity(enabled = true).copy(ruleCount = 85_210, lastSyncedMs = recentSyncMs)
         )
         val vm = NullgateViewModel(
             initialState = NullgateUiState(
@@ -305,14 +306,23 @@ class ScreenshotCaptureTest {
                 syncProgress = SyncProgressState(
                     isSyncing = true,
                     stage = SyncStage.DOWNLOADING,
-                    statusText = "Downloading HaGeZi Threat Intelligence",
-                    detailText = "2 of 2",
-                    progress = 0.62f,
+                    statusText = "Downloading 2 lists",
+                    detailText = "2 of 3 · 2.4 MB",
+                    progress = 0.58f,
                     completedLists = 1,
-                    totalLists = 2,
+                    totalLists = 3,
                     activeListId = SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id,
+                    activeListIds = setOf(
+                        SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id,
+                        SuggestedFilterCatalog.STEVEN_BLACK.id
+                    ),
                     activeListName = SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.name,
-                    pendingListIds = setOf(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id)
+                    activeDownloadsCount = 2,
+                    downloadedBytes = 2_516_582L,
+                    pendingListIds = setOf(
+                        SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id,
+                        SuggestedFilterCatalog.STEVEN_BLACK.id
+                    )
                 ),
                 config = NullgateConfig(
                     themeMode = ThemeMode.DARK,
@@ -336,8 +346,8 @@ class ScreenshotCaptureTest {
         composeRule.mainClock.advanceTimeBy(360L)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Downloading HaGeZi Threat Intelligence").assertIsDisplayed()
-        composeRule.onNodeWithText("2 of 2").assertIsDisplayed()
+        composeRule.onNodeWithText("Downloading 2 lists").assertIsDisplayed()
+        composeRule.onNodeWithText("2 of 3 · 2.4 MB").assertIsDisplayed()
         composeRule.onNodeWithText("220,418 domains · 18m ago").assertIsDisplayed()
         composeRule.onNodeWithText("Protection level").assertDoesNotExist()
 
@@ -560,5 +570,66 @@ class ScreenshotCaptureTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Download failed").assertIsDisplayed()
         composeRule.onNodeWithText("Retry download").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsAdvanced_listUpdatesScheduleAndWifiToggle() {
+        val scheduledEvents = mutableListOf<Pair<AutoSyncInterval, Boolean>>()
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            onSyncScheduleChanged = { interval, wifiOnly ->
+                scheduledEvents += interval to wifiOnly
+            },
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.SETTINGS
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Advanced").performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("List updates").assertIsDisplayed()
+        composeRule.onNodeWithText("Update on Wi-Fi only").assertIsDisplayed()
+
+        // Capture Settings -> Advanced screenshot showing List updates controls
+        val decorView: View = composeRule.activity.window.decorView
+        val width = decorView.width.coerceAtLeast(1080)
+        val height = decorView.height.coerceAtLeast(2400)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnUiThread {
+            val canvas = Canvas(bitmap)
+            decorView.draw(canvas)
+        }
+        val outFile = File(screenshotDir(), "11-settings-advanced-sync-dark.png")
+        FileOutputStream(outFile).use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        bitmap.recycle()
+        assertTrue("Screenshot missing: ${outFile.absolutePath}", outFile.exists())
+
+        composeRule.onNodeWithText("3 days").performClick()
+        composeRule.onNodeWithText("Update on Wi-Fi only").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(vm.uiState.value.config.autoSyncInterval == AutoSyncInterval.THREE_DAYS)
+        assertTrue(!vm.uiState.value.config.autoSyncWifiOnly)
+        assertTrue(scheduledEvents.last() == (AutoSyncInterval.THREE_DAYS to false))
     }
 }
