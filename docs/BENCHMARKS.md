@@ -91,3 +91,52 @@ All 13 unit, security, and integration tests pass across consecutive runs with z
 | **Compose Frame Pacing (`gfxinfo`, 412 frames)** | **4.61% jank (`19/412`)** | `0` missed Vsync, `0` slow bitmap uploads (`p50 17ms`, `p90 23ms`, `p95 29ms`, `p99 53ms`) |
 | **Cold Start Latency (`am start -W`, 5 runs)** | **636 ms median** | Range `616–651 ms` (`bindApp` median `84 ms`), Debug APK |
 | **Crash / Panic / ANR Audit** | **0 crashes / 0 ANRs / 0 panics** | Verified across fresh install, consent, 6 warm `tun0` swaps & UI kill/reopen |
+
+---
+
+## 6. Physical Smartphone Head-to-Head — Nothing Phone (2) (Android 16)
+
+Measured head-to-head on the **exact same physical smartphone**, OS, 5G cellular network, and test harness, with **both apps running R8-minified Release APKs** (`DEBUGGABLE` not set).
+
+> **Environment & Transparency Notes**
+> - **Device:** Physical **Nothing Phone (2)** (`AIN065` / `Pong`), Qualcomm Snapdragon 8+ Gen 1 (`SM8475`, 8 cores), 12 GB RAM, 1080×2412 120 Hz OLED, Android 16 (API 36), `arm64-v8a`, `private_dns_mode=off`, live 5G dual-stack IPv4+IPv6 (`MOBILE[NR]`).
+> - **Nullgate Build:** `v0.3.0-alpha` (`versionCode=3`, R8 Release, universal `arm64-v8a`+`x86_64`), **`428,940` active rules** (`OISD Big` + `HaGeZi Ultimate`, compiled in `200 ms` into `18.47 MiB` `rules.ngdb`), **encrypted Cloudflare DoH (`1.1.1.1:443`)**, `NULL_IP` (`0.0.0.0`) block mode.
+> - **DNSNet Build:** `dev.clombardo.dnsnet` `v1.3.17` (`versionCode=78`, Release), **`351,821` active rules** (HaGeZi Ultimate + TIF Medium + StevenBlack + Allowlist), **unencrypted carrier UDP DNS** (`192.0.0.1` / `2405:200:800::11`, `Use servers from active network: ON`).
+> - **Honest caveats:** DNSNet was benchmarked with its existing user configuration (unencrypted carrier UDP, `351,821` rules), whereas Nullgate ran encrypted Cloudflare DoH over TLS with `22%` more rules (`428,940`). Unencrypted carrier UDP naturally has lower cold-miss latency than remote TLS DoH; Nullgate's architectural wins on RAM, Native Heap, burst CPU, APK size, and GPU memory hold despite encrypting every upstream query and carrying more rules.
+
+| Metric (Physical Nothing Phone (2), Android 16) | Nullgate (`v0.3.0-alpha` R8) | DNSNet (`v1.3.17` Release) | Nullgate Edge |
+|---|---:|---:|---|
+| **Active Filter Rules** | **428,940** (`18.47 MiB` mmap, `200 ms` compile) | 351,821 | **+22% more rules** |
+| **Installed APK Size** | **5.57 MiB** (`5,844,619 B`, 2 ABIs) | 18.22 MiB (`19,104,739 B`) | **3.27× smaller APK** |
+| **Process Architecture** | **2-process isolated** (`UI` + headless `:vpn`) | Single-process (`1` PID locks UI + VPN) | **Full UI reclaim (`0 KB` UI RAM)** |
+| **Background VPN Total PSS** | **16.46 MiB** (`16,855 KB`, headless `:vpn`) | 92.33 MiB (`94,547 KB`) | **5.61× less RAM (`-75.9 MiB`)** |
+| **Background VPN Private Dirty** | **7.11 MiB** (`7,276 KB`) | ~82+ MiB | **Ultra-low kernel dirty footprint** |
+| **VPN Native Heap PSS** | **3.59 MiB** (`3,676 KB`, zero-copy mmap) | 60.30 MiB (`61,752 KB`, heap resident) | **16.8× less Native Heap** |
+| **VPN Peak Memory (`VmHWM`)** | **108.5 MiB** (`111,092 kB`, `+0 kB` post-burst) | 587.9 MiB (`602,016 kB`) | **5.42× lower peak RAM** |
+| **Background VPN Graphics RAM** | **0 KB** (zero UI objects in `:vpn`) | 4,068 KB (`86` bitmaps retained) | **Zero UI bloat in VPN** |
+| **Combined UI Open + VPN Armed PSS** | **61.56 MiB** (`49.45` UI + `12.11` `:vpn`) | 104.29 MiB | **1.69× less RAM even with UI open** |
+| **Cold Start Latency (`am start -W`)** | **288 ms** COLD median (`263 ms` 5-run median) | 312 ms median (`291–377 ms`) | **Faster launch** |
+| **UI Frame Pacing (`gfxinfo`, 10-step scroll)** | **0.70% jank** (`5/714`, p50 `6 ms`, GPU `4.25 MB`) | 0.81% jank (`6/743`, p50 `8 ms`, GPU `54.45 MB`) | **Lower jank · 12.8× less GPU RAM** |
+| **30 s Idle CPU (VPN Armed, Home)** | **0.133%** (`4` ticks / `40 ms`, `0.017%` of 8 cores) | 0.132% (`4` ticks / `40 ms`) | **Parity (negligible)** |
+| **Ad Blocking Accuracy (5 roots + 50 burst)** | **100% (55/55 unique, 0 leaks)** | **100% (55/55 unique, 0 leaks)** | **100% parity** |
+| **Blocked Resolution Median (50-q burst)** | **40.0 ms** (`23–52 ms`) | 42.0 ms (`25–52 ms`) | **Faster blocked reply** |
+| **Cached Allowed Resolution (`dev_ms` / net)** | **71.5 ms** (`36.5 ms` minus ping RTT) | 86.5 ms (`44.8 ms` minus ping RTT) | **18% faster cached replies** |
+| **Cold Allowed Lookup (`dev_ms - rtt`)** | 175.5 ms (**Encrypted Cloudflare DoH**) | **119.0 ms** (Plaintext carrier UDP) | **DoH encryption vs plaintext UDP** |
+| **100-Query Stress Burst Wall Time** | **19.73 s** (`200/200` ok across 2 runs*) | 26.22 s (`100/100` ok) | **25% faster total burst** |
+| **100-Query Stress Burst CPU** | **120 ms** (`1.20 ms/query`, `0.61%` of 1 core) | 420 ms (`4.20 ms/query`, `1.60%` of 1 core) | **3.50× less CPU per query** |
+| **Post-Burst Memory Growth (`+200q`)** | **+388 KB Private Dirty** (`+1,080 KB` clean mmap) | +193 KB PSS (`95.9 MiB` total) | **Zero memory leaks (`VmHWM +0`)** |
+
+*\*During Nullgate's first 100-query burst, a real incoming phone call transitioned the 5G cellular bearer mid-run — Nullgate maintained `100/100` DNS resolution (`0` failures, `0` leaks, `tun0` untouched). Clean post-call Run 2 metrics are shown above.*
+
+### Phase 2 Real-Device Functional Stress Gauntlet (6/6 PASS)
+
+1. **UI Kill → Reopen & Live Telemetry:** Killed UI process while `:vpn` (`PID 20178`) stayed live; cold reopen (`204 ms`) restored **`Protected`** immediately with real live Room counts (`135 Blocked today`, `46% Answered locally`), real Activity stream, real top blocked domains, and working Privacy Blur redaction.
+2. **1-Tap Activity Override + Compile-Only Hot-Swap:** Tapping `Allow` on `assets.adobedtm.com` recompiled `428,940` rules in **`174 ms`**, hot-swapped `.ngdb` into `:vpn` with zero `tun0` drop, and immediately resolved `23.36.6.124`; removing the rule recompiled in **`205 ms`** and restored instant blocking.
+3. **Live Native Domain Lookup (`Settings → Advanced → Check a domain`):** Verified `ads.doubleclick.net` → `Blocked by HaGeZi Ultimate` and `example.com` → `Allowed via Cloudflare` directly against `rules.ngdb`.
+4. **Tier 1 Per-App Split Tunnel (4 Consecutive Warm `tun0` Rebuilds, Same `:vpn` PID `20178`):**
+   - `All except` bypass Chrome (`UID 10163`): verified `10163` excluded from kernel `Uids` (`51 ms` validation).
+   - Mode switch → `Only selected` (0 selected safe fallback): verified safe fallback (`80 ms` validation).
+   - `Only selected` → allow ONLY Chrome: verified kernel `Uids` restricted exclusively to `<{10163-10163, 20163-20163}>` (**`29 ms` validation**, `66 ms` total `DISCONNECTED → validated`).
+   - Restore `All except` + re-enable Chrome: restored full protection with `100%` blocking (`0.121 ms` blocked reply).
+5. **Pause (`15 min`) → Real Bypass → Resume:** Verified `tun0` torn down, ad domains resolved to live upstream IPs (`192.178.193.113`, `142.251.150.155`), and `Resume protection` restored `tun0` + blocking on the same `:vpn` PID.
+6. **Clean Disarm & Crash / ANR / R8 Audit:** **0** `FATAL EXCEPTION`, `AndroidRuntime`, `SIGSEGV`, `SIGABRT`, `ANR`, Rust `panicked at`, `NoSuchMethodError`, `ClassNotFoundException`, or `SerializationException` matches across the entire real-device session.

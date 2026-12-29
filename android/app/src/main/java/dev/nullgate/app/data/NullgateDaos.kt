@@ -7,10 +7,49 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class BlockedDomainAggregate(
+    val domain: String,
+    val hits: Long,
+    val listName: String
+)
+
+data class QueryOutcomeCounts(
+    val totalCount: Long,
+    val blockedCount: Long,
+    val cachedCount: Long
+)
+
 @Dao
 interface QueryLogDao {
     @Query("SELECT * FROM query_log ORDER BY timestampMs DESC, id DESC LIMIT :limit")
     fun observeRecent(limit: Int = 500): Flow<List<QueryLogEntity>>
+
+    @Query("SELECT * FROM query_log ORDER BY timestampMs DESC, id DESC LIMIT :limit")
+    suspend fun getRecent(limit: Int = 300): List<QueryLogEntity>
+
+    @Query(
+        """
+        SELECT
+            COUNT(*) AS totalCount,
+            COALESCE(SUM(CASE WHEN outcome = 'blocked' THEN 1 ELSE 0 END), 0) AS blockedCount,
+            COALESCE(SUM(CASE WHEN outcome = 'cached' THEN 1 ELSE 0 END), 0) AS cachedCount
+        FROM query_log
+        WHERE timestampMs >= :sinceMs
+        """
+    )
+    suspend fun getCountsSince(sinceMs: Long): QueryOutcomeCounts
+
+    @Query(
+        """
+        SELECT domain, COUNT(*) AS hits, MAX(listName) AS listName
+        FROM query_log
+        WHERE outcome = 'blocked' AND timestampMs >= :sinceMs
+        GROUP BY domain
+        ORDER BY hits DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopBlockedSince(sinceMs: Long, limit: Int = 5): List<BlockedDomainAggregate>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(entries: List<QueryLogEntity>)
@@ -36,6 +75,9 @@ interface QueryLogDao {
 interface HourlyRollupDao {
     @Query("SELECT * FROM hourly_rollup ORDER BY hourEpoch DESC LIMIT :hours")
     fun observeRecentHours(hours: Int = 24): Flow<List<HourlyRollupEntity>>
+
+    @Query("SELECT * FROM hourly_rollup ORDER BY hourEpoch DESC LIMIT :hours")
+    suspend fun getRecentHours(hours: Int = 24): List<HourlyRollupEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rollups: List<HourlyRollupEntity>)

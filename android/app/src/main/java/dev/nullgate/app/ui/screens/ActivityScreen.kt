@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.state.ActivityFilter
 import dev.nullgate.app.state.NullgateUiState
@@ -148,7 +149,11 @@ fun ActivityScreen(
                     singleLine = true,
                     textStyle = NullgateTextStyles.BodySmall.copy(color = colors.textPrimary),
                     cursorBrush = SolidColor(colors.textPrimary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Search
+                    ),
                     keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                     modifier = Modifier
                         .fillMaxWidth()

@@ -19,10 +19,17 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import dev.nullgate.app.data.FilterSyncWorker
 import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.PackageManagerAppsSource
 import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.data.ThemeMode
@@ -31,8 +38,14 @@ import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.ui.NullgateRootScreen
 import dev.nullgate.app.ui.theme.NullgateTheme
+import dev.nullgate.app.vpn.DomainLookupResultDto
+import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.NullgateVpnService
 import dev.nullgate.app.vpn.SystemTrustChecks
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -78,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
         val store = PreferencesStore(applicationContext)
         val appsSource = PackageManagerAppsSource(applicationContext)
+        val database = NullgateDatabase.getInstance(applicationContext)
         val resolvedGate = NullgateVpnService.resolveCurrentGateStatus(applicationContext)
         viewModel = ViewModelProvider(
             this,
@@ -87,6 +101,7 @@ class MainActivity : ComponentActivity() {
                     return NullgateViewModel(
                         preferencesStore = store,
                         installedAppsSource = appsSource,
+                        database = database,
                         initialState = NullgateUiState(
                             gateStatus = resolvedGate.status,
                             pauseRemainingSec = resolvedGate.pauseRemainingSec,
@@ -94,12 +109,28 @@ class MainActivity : ComponentActivity() {
                         ),
                         onConfigApplied = { config, rebuildTunnel ->
                             syncLiveVpnConfig(config, rebuildTunnel)
+                        },
+                        onSyncRequested = { compileOnly ->
+                            if (compileOnly) {
+                                FilterSyncWorker.enqueueCompileOnly(applicationContext)
+                            } else {
+                                FilterSyncWorker.enqueueImmediate(applicationContext)
+                            }
+                        },
+                        onReadLiveStats = {
+                            NullgateVpnService.readLiveStatsSnapshot(applicationContext) to
+                                FilterSyncWorker.readDbMeta(applicationContext)
+                        },
+                        onLookupDomainNative = { domain ->
+                            lookupDomainAgainstNgdb(domain)
                         }
                     ) as T
                 }
             }
         )[NullgateViewModel::class.java]
 
+        observeFilterSyncWork()
+        startForegroundTelemetryRefresh()
         refreshTrustChecks()
 
         setContent {
@@ -195,6 +226,75 @@ class MainActivity : ComponentActivity() {
         reconcileGateStatusIfNeeded()
         refreshTrustChecks()
         notifyUiPresence(active = true)
+        if (::viewModel.isInitialized) {
+            viewModel.refreshLiveTelemetry()
+        }
+    }
+
+    private fun observeFilterSyncWork() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WorkManager.getInstance(applicationContext)
+                    .getWorkInfosForUniqueWorkFlow(FilterSyncWorker.IMMEDIATE_WORK_NAME)
+                    .collect { infos ->
+                        val info = infos.firstOrNull() ?: return@collect
+                        when (info.state) {
+                            WorkInfo.State.ENQUEUED,
+                            WorkInfo.State.RUNNING -> {
+                                viewModel.onWorkSyncStateChanged(isSyncing = true)
+                            }
+                            WorkInfo.State.SUCCEEDED -> {
+                                val rules = info.outputData.getInt(FilterSyncWorker.KEY_COMPILED_RULES, 0)
+                                val bytes = info.outputData.getLong(FilterSyncWorker.KEY_COMPILED_BYTES, 0L)
+                                viewModel.onWorkSyncStateChanged(
+                                    isSyncing = false,
+                                    succeeded = true,
+                                    compiledRules = rules,
+                                    compiledBytes = bytes
+                                )
+                            }
+                            WorkInfo.State.FAILED -> {
+                                viewModel.onWorkSyncStateChanged(isSyncing = false, failed = true)
+                            }
+                            else -> {
+                                viewModel.onWorkSyncStateChanged(isSyncing = false)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun startForegroundTelemetryRefresh() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (isActive) {
+                    viewModel.refreshLiveTelemetry()
+                    delay(2_500L)
+                }
+            }
+        }
+    }
+
+    private fun lookupDomainAgainstNgdb(domain: String): DomainLookupResultDto? {
+        val ngdbFile = File(applicationContext.filesDir, FilterSyncWorker.NGDB_FILENAME)
+        if (!NativeBridge.isNativeLoaded || !ngdbFile.exists() || ngdbFile.length() < 128L) {
+            return runCatching {
+                NativeBridge.json.decodeFromString<DomainLookupResultDto>(
+                    NativeBridge.lookupDomain(0L, domain)
+                )
+            }.getOrNull()
+        }
+        val handle = NativeBridge.createEngine(ngdbFile.absolutePath, "{}")
+        if (handle == 0L) return null
+        return try {
+            val raw = NativeBridge.lookupDomain(handle, domain)
+            runCatching {
+                NativeBridge.json.decodeFromString<DomainLookupResultDto>(raw)
+            }.getOrNull()
+        } finally {
+            NativeBridge.destroyEngine(handle)
+        }
     }
 
     override fun onPause() {

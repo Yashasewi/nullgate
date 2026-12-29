@@ -2,6 +2,7 @@ package dev.nullgate.app.data
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -20,11 +21,21 @@ import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.NullgateVpnService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
+
+@Serializable
+data class DbCompileMeta(
+    val rules: Long = 0L,
+    val fileBytes: Long = 0L,
+    val compileMs: Long = 0L,
+    val syncedAtMs: Long = 0L
+)
 
 /**
  * Periodic & on-demand WorkManager job that downloads enabled filter lists using
@@ -37,13 +48,12 @@ class FilterSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val compileOnly = inputData.getBoolean(KEY_COMPILE_ONLY, false)
         val db = NullgateDatabase.getInstance(applicationContext)
         val filterDao = db.filterListDao()
         val ruleDao = db.customRuleDao()
 
-        if (filterDao.count() == 0) {
-            filterDao.upsertAll(NullgateDatabase.DEFAULT_FILTER_LISTS)
-        }
+        NullgateDatabase.seedAndMigrateDefaults(filterDao)
 
         val listsDir = File(applicationContext.filesDir, "lists").apply { mkdirs() }
         val ngdbFile = File(applicationContext.filesDir, NGDB_FILENAME)
@@ -52,27 +62,34 @@ class FilterSyncWorker(
 
         val compileEntries = mutableListOf<CompileListEntryDto>()
         val now = System.currentTimeMillis()
+        var downloadSuccessCount = 0
 
         for (list in enabledLists) {
             val outFile = File(listsDir, "list_${list.id}.txt")
-            val downloadResult = downloadWithConditionalHeaders(
-                urlStr = list.url,
-                targetFile = outFile,
-                etag = list.etag,
-                lastModified = list.lastModified
-            )
-
-            if (downloadResult.ok) {
-                val updated = list.copy(
-                    lastSyncedMs = now,
-                    etag = downloadResult.etag ?: list.etag,
-                    lastModified = downloadResult.lastModified ?: list.lastModified,
-                    ruleCount = downloadResult.lineCount.takeIf { it > 0 } ?: list.ruleCount
+            val shouldDownload = !compileOnly || !outFile.exists() || outFile.length() == 0L
+            if (shouldDownload) {
+                val downloadResult = downloadWithConditionalHeaders(
+                    urlStr = list.url,
+                    targetFile = outFile,
+                    etag = list.etag,
+                    lastModified = list.lastModified
                 )
-                filterDao.update(updated)
+
+                if (downloadResult.ok) {
+                    downloadSuccessCount++
+                    val updated = list.copy(
+                        lastSyncedMs = now,
+                        etag = downloadResult.etag ?: list.etag,
+                        lastModified = downloadResult.lastModified ?: list.lastModified,
+                        ruleCount = downloadResult.lineCount.takeIf { it > 0 } ?: list.ruleCount
+                    )
+                    filterDao.update(updated)
+                } else {
+                    Log.w(TAG, "Failed downloading list ${list.name} (${list.url})")
+                }
             }
 
-            if (outFile.exists()) {
+            if (outFile.exists() && outFile.length() > 0L) {
                 compileEntries += CompileListEntryDto(
                     id = list.id,
                     name = list.name,
@@ -80,6 +97,12 @@ class FilterSyncWorker(
                     action = list.action
                 )
             }
+        }
+
+        // Never overwrite an existing database with an empty one if all downloads failed offline
+        if (enabledLists.isNotEmpty() && compileEntries.isEmpty() && customRules.isEmpty()) {
+            Log.w(TAG, "No filter list files available after sync attempt; scheduling retry")
+            return@withContext Result.retry()
         }
 
         val spec = CompileSpecDto(
@@ -102,15 +125,35 @@ class FilterSyncWorker(
         }
 
         if (!compiled.ok) {
+            Log.e(TAG, "Native compileLists failed: ${compiled.error}")
             return@withContext Result.retry()
         }
 
+        Log.i(
+            TAG,
+            "Compiled rules.ngdb: rules=${compiled.rules}, bytes=${compiled.fileBytes}, compileMs=${compiled.compileMs}, downloadsOk=$downloadSuccessCount/${enabledLists.size}"
+        )
+
+        writeDbMeta(
+            applicationContext,
+            DbCompileMeta(
+                rules = compiled.rules.toLong(),
+                fileBytes = compiled.fileBytes,
+                compileMs = compiled.compileMs,
+                syncedAtMs = System.currentTimeMillis()
+            )
+        )
+
         // Notify live :vpn process to atomically hot-swap the mmap'd .ngdb via ArcSwap
-        val reloadIntent = Intent(applicationContext, NullgateVpnService::class.java).apply {
-            action = NullgateVpnService.ACTION_RELOAD_DB
-            putExtra(NullgateVpnService.EXTRA_NGDB_PATH, ngdbFile.absolutePath)
+        // without spawning `:vpn` if protection is currently OFF.
+        val runtime = NullgateVpnService.readCrossProcessRuntimeState(applicationContext)
+        if (runtime.state != NullgateVpnService.STATE_OFF) {
+            val reloadIntent = Intent(applicationContext, NullgateVpnService::class.java).apply {
+                action = NullgateVpnService.ACTION_RELOAD_DB
+                putExtra(NullgateVpnService.EXTRA_NGDB_PATH, ngdbFile.absolutePath)
+            }
+            runCatching { applicationContext.startService(reloadIntent) }
         }
-        runCatching { applicationContext.startService(reloadIntent) }
 
         Result.success(
             workDataOf(
@@ -138,9 +181,9 @@ class FilterSyncWorker(
         return try {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
-                readTimeout = 30_000
+                readTimeout = 45_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Nullgate/0.1.0 (Android; On-Device DNS)")
+                setRequestProperty("User-Agent", "Nullgate/0.3.0 (Android; On-Device DNS)")
                 if (!etag.isNullOrBlank() && targetFile.exists()) {
                     setRequestProperty("If-None-Match", etag)
                 }
@@ -169,13 +212,16 @@ class FilterSyncWorker(
                                 writer.write(line)
                                 writer.newLine()
                                 val t = line.trim()
-                                if (t.isNotEmpty() && !t.startsWith("#") && !t.startsWith("!")) {
+                                if (t.isNotEmpty() && !t.startsWith("#") && !t.startsWith("!") && !t.startsWith("[")) {
                                     lines++
                                 }
                             }
                         }
                     }
-                    tmpFile.renameTo(targetFile)
+                    if (!tmpFile.renameTo(targetFile)) {
+                        tmpFile.copyTo(targetFile, overwrite = true)
+                        tmpFile.delete()
+                    }
                     val newEtag = conn.getHeaderField("ETag")
                     val newLastMod = conn.getHeaderField("Last-Modified")
                     conn.disconnect()
@@ -188,22 +234,54 @@ class FilterSyncWorker(
                     )
                 }
                 else -> {
+                    Log.w(TAG, "HTTP $code downloading $urlStr")
                     conn.disconnect()
                     DownloadOutcome(ok = false)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Download error for $urlStr: ${e.message}")
             DownloadOutcome(ok = false)
         }
     }
 
     companion object {
+        private const val TAG = "NullgateSync"
         const val NGDB_FILENAME = "rules.ngdb"
+        private const val DB_META_FILENAME = "nullgate_db_meta.json"
         const val PERIODIC_WORK_NAME = "nullgate_periodic_filter_sync"
         const val IMMEDIATE_WORK_NAME = "nullgate_immediate_filter_sync"
+        const val KEY_COMPILE_ONLY = "compile_only"
         const val KEY_COMPILED_RULES = "compiled_rules"
         const val KEY_COMPILED_BYTES = "compiled_bytes"
         const val KEY_COMPILE_MS = "compile_ms"
+
+        fun writeDbMeta(context: Context, meta: DbCompileMeta) {
+            runCatching {
+                val appContext = context.applicationContext ?: context
+                val target = File(appContext.filesDir, DB_META_FILENAME)
+                val tmp = File(appContext.filesDir, "$DB_META_FILENAME.tmp")
+                val bytes = NativeBridge.json.encodeToString(meta).toByteArray(Charsets.UTF_8)
+                FileOutputStream(tmp).use { out ->
+                    out.write(bytes)
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
+                if (!tmp.renameTo(target)) {
+                    target.writeBytes(bytes)
+                    tmp.delete()
+                }
+            }
+        }
+
+        fun readDbMeta(context: Context): DbCompileMeta? {
+            return runCatching {
+                val appContext = context.applicationContext ?: context
+                val file = File(appContext.filesDir, DB_META_FILENAME)
+                if (!file.exists()) return null
+                NativeBridge.json.decodeFromString<DbCompileMeta>(file.readText(Charsets.UTF_8))
+            }.getOrNull()
+        }
 
         fun schedulePeriodic(context: Context) {
             val constraints = Constraints.Builder()
@@ -226,6 +304,18 @@ class FilterSyncWorker(
                 .build()
             val req = OneTimeWorkRequestBuilder<FilterSyncWorker>()
                 .setConstraints(constraints)
+                .setInputData(workDataOf(KEY_COMPILE_ONLY to false))
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                req
+            )
+        }
+
+        fun enqueueCompileOnly(context: Context) {
+            val req = OneTimeWorkRequestBuilder<FilterSyncWorker>()
+                .setInputData(workDataOf(KEY_COMPILE_ONLY to true))
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 IMMEDIATE_WORK_NAME,

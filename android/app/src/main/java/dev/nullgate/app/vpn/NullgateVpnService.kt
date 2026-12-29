@@ -207,6 +207,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                         val handle = engineHandle.get()
                         if (handle != 0L && isRunning.get()) {
                             NativeBridge.reloadDb(handle, path)
+                            drainAndPublishStats(handle, maxEvents = 0)
                         }
                     }
                 }
@@ -273,6 +274,14 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
                 if (!isGateActiveOrStarting) {
                     stopSelf(startId)
                     return START_NOT_STICKY
+                }
+                if (active && isRunning.get()) {
+                    serviceScope.launch {
+                        val handle = engineHandle.get()
+                        if (handle != 0L && isRunning.get()) {
+                            drainAndPublishStats(handle, maxEvents = 256)
+                        }
+                    }
                 }
                 return START_STICKY
             }
@@ -349,6 +358,7 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         startAnalyticsBatchLoop()
 
         launchVpnLoopThread(handle, pfd.fd)
+        drainAndPublishStats(handle, maxEvents = 0)
         publishRuntimeState(STATE_ARMED, 0L)
     }
 
@@ -601,65 +611,76 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
     }
 
     /**
-     * Batched JNI telemetry pull: drains every 3 seconds when UI is visible or every 60 seconds
+     * Batched JNI telemetry pull: drains every 2.5 seconds when UI is visible or every 60 seconds
      * in headless background mode — ZERO per-query JNI transitions!
      */
     private fun startAnalyticsBatchLoop() {
         analyticsJob?.cancel()
         analyticsJob = serviceScope.launch {
+            var firstTick = true
             while (isActive && isRunning.get()) {
-                val intervalMs = if (isUiBound.get()) 3_000L else 60_000L
+                val intervalMs = when {
+                    firstTick && isUiBound.get() -> 1_200L
+                    isUiBound.get() -> 2_500L
+                    else -> 60_000L
+                }
+                firstTick = false
                 delay(intervalMs)
                 val handle = engineHandle.get()
                 if (handle == 0L) continue
-
-                val raw = NativeBridge.drainAnalyticsJson(handle, 256)
-                val snapshot = runCatching {
-                    NativeBridge.json.decodeFromString<AnalyticsSnapshotDto>(raw)
-                }.getOrNull() ?: continue
-
-                if (snapshot.events.isNotEmpty()) {
-                    val entities = snapshot.events.map { evt ->
-                        QueryLogEntity(
-                            timestampMs = evt.tsMs,
-                            domain = evt.domain,
-                            qtype = qtypeToLabel(evt.qtype),
-                            outcome = evt.outcome,
-                            listId = evt.listId,
-                            listName = evt.listName,
-                            latencyUs = evt.latencyUs,
-                            uid = evt.uid
-                        )
-                    }
-                    database.queryLogDao().insertAll(entities)
-                    database.queryLogDao().trimToCapacity(25_000)
-                }
-
-                if (snapshot.hourly24h.isNotEmpty()) {
-                    val currentHourEpoch = System.currentTimeMillis() / 3_600_000L
-                    val rollups = snapshot.hourly24h.map { bucket ->
-                        HourlyRollupEntity(
-                            hourEpoch = currentHourEpoch - (23 - bucket.hour.coerceIn(0, 23)),
-                            blockedCount = bucket.blocked,
-                            cachedCount = bucket.cached,
-                            allowedCount = bucket.allowed
-                        )
-                    }
-                    database.hourlyRollupDao().upsertAll(rollups)
-                    database.hourlyRollupDao().trimOlderThan(currentHourEpoch - 24L * 30L)
-                }
-
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                nm?.notify(
-                    NOTIFICATION_ID,
-                    buildNotification(
-                        paused = isPaused.get(),
-                        resumeEpochMs = pauseResumeEpochMs,
-                        blockedToday = snapshot.blockedQueries
-                    )
-                )
+                drainAndPublishStats(handle, maxEvents = 256)
             }
         }
+    }
+
+    private suspend fun drainAndPublishStats(handle: Long, maxEvents: Int) {
+        val raw = NativeBridge.drainAnalyticsJson(handle, maxEvents)
+        val snapshot = runCatching {
+            NativeBridge.json.decodeFromString<AnalyticsSnapshotDto>(raw)
+        }.getOrNull() ?: return
+
+        writeLiveStatsSnapshot(applicationContext, snapshot.copy(events = emptyList()))
+
+        if (snapshot.events.isNotEmpty()) {
+            val entities = snapshot.events.map { evt ->
+                QueryLogEntity(
+                    timestampMs = evt.tsMs,
+                    domain = evt.domain,
+                    qtype = qtypeToLabel(evt.qtype),
+                    outcome = evt.outcome,
+                    listId = evt.listId,
+                    listName = evt.listName,
+                    latencyUs = evt.latencyUs,
+                    uid = evt.uid
+                )
+            }
+            database.queryLogDao().insertAll(entities)
+            database.queryLogDao().trimToCapacity(25_000)
+        }
+
+        if (snapshot.hourly24h.isNotEmpty()) {
+            val currentHourEpoch = System.currentTimeMillis() / 3_600_000L
+            val rollups = snapshot.hourly24h.map { bucket ->
+                HourlyRollupEntity(
+                    hourEpoch = currentHourEpoch - (23 - bucket.hour.coerceIn(0, 23)),
+                    blockedCount = bucket.blocked,
+                    cachedCount = bucket.cached,
+                    allowedCount = bucket.allowed
+                )
+            }
+            database.hourlyRollupDao().upsertAll(rollups)
+            database.hourlyRollupDao().trimOlderThan(currentHourEpoch - 24L * 30L)
+        }
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(
+            NOTIFICATION_ID,
+            buildNotification(
+                paused = isPaused.get(),
+                resumeEpochMs = pauseResumeEpochMs,
+                blockedToday = snapshot.blockedQueries
+            )
+        )
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -834,6 +855,32 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         const val STATE_PAUSED = "paused"
 
         private const val RUNTIME_SNAPSHOT_FILENAME = "nullgate_runtime_state.json"
+        private const val LIVE_STATS_FILENAME = "nullgate_live_stats.json"
+
+        fun writeLiveStatsSnapshot(context: Context, snapshot: AnalyticsSnapshotDto) {
+            runCatching {
+                val target = File(context.filesDir, LIVE_STATS_FILENAME)
+                val tmp = File(context.filesDir, "$LIVE_STATS_FILENAME.tmp")
+                val payload = NativeBridge.json.encodeToString(snapshot).toByteArray(Charsets.UTF_8)
+                FileOutputStream(tmp).use { out ->
+                    out.write(payload)
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
+                if (!tmp.renameTo(target)) {
+                    target.writeBytes(payload)
+                    tmp.delete()
+                }
+            }
+        }
+
+        fun readLiveStatsSnapshot(context: Context): AnalyticsSnapshotDto? {
+            return runCatching {
+                val file = File(context.filesDir, LIVE_STATS_FILENAME)
+                if (!file.exists()) return null
+                NativeBridge.json.decodeFromString<AnalyticsSnapshotDto>(file.readText(Charsets.UTF_8))
+            }.getOrNull()
+        }
 
         fun writeCrossProcessRuntimeState(context: Context, snapshot: VpnRuntimeSnapshot) {
             runCatching {

@@ -22,8 +22,10 @@ class NullgateApp : Application() {
         if (!isVpnProcess()) {
             appScope.launch {
                 val db = NullgateDatabase.getInstance(applicationContext)
-                if (db.filterListDao().count() == 0) {
-                    db.filterListDao().upsertAll(NullgateDatabase.DEFAULT_FILTER_LISTS)
+                NullgateDatabase.seedAndMigrateDefaults(db.filterListDao())
+                val ngdbFile = java.io.File(applicationContext.filesDir, FilterSyncWorker.NGDB_FILENAME)
+                if (!ngdbFile.exists() || ngdbFile.length() < 1024L) {
+                    runCatching { FilterSyncWorker.enqueueImmediate(applicationContext) }
                 }
             }
             runCatching { FilterSyncWorker.schedulePeriodic(applicationContext) }

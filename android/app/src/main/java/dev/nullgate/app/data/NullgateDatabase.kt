@@ -46,21 +46,21 @@ abstract class NullgateDatabase : RoomDatabase() {
                 id = 0,
                 name = "OISD Big",
                 description = "Everyday ads and trackers without breaking sites",
-                url = "https://big.oisd.nl/domainswild2",
+                url = "https://big.oisd.nl/domainswild",
                 category = "Standard",
                 enabled = true,
-                ruleCount = 248_910,
-                lastSyncedMs = 1_735_386_400_000L
+                ruleCount = 219_794,
+                lastSyncedMs = 0L
             ),
             FilterListEntity(
                 id = 1,
                 name = "HaGeZi Ultimate",
                 description = "Stronger tracker and telemetry blocking",
-                url = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/ultimate.txt",
+                url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate.txt",
                 category = "Strict",
                 enabled = true,
-                ruleCount = 171_420,
-                lastSyncedMs = 1_735_386_400_000L
+                ruleCount = 307_863,
+                lastSyncedMs = 0L
             ),
             FilterListEntity(
                 id = 2,
@@ -69,9 +69,35 @@ abstract class NullgateDatabase : RoomDatabase() {
                 url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
                 category = "Core",
                 enabled = false,
-                ruleCount = 47_864,
-                lastSyncedMs = 1_735_386_400_000L
+                ruleCount = 85_523,
+                lastSyncedMs = 0L
             )
         )
+
+        private val LEGACY_URL_UPGRADES = mapOf(
+            "https://big.oisd.nl/domainswild2" to "https://big.oisd.nl/domainswild",
+            "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/ultimate.txt" to
+                "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate.txt"
+        )
+
+        suspend fun seedAndMigrateDefaults(filterDao: FilterListDao) {
+            if (filterDao.count() == 0) {
+                filterDao.upsertAll(DEFAULT_FILTER_LISTS)
+                return
+            }
+            val existing = filterDao.getAll()
+            existing.forEach { list ->
+                val upgraded = LEGACY_URL_UPGRADES[list.url]
+                if (upgraded != null) {
+                    filterDao.update(
+                        list.copy(
+                            url = upgraded,
+                            etag = null,
+                            lastModified = null
+                        )
+                    )
+                }
+            }
+        }
     }
 }

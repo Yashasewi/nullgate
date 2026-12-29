@@ -5,17 +5,21 @@ import androidx.lifecycle.viewModelScope
 import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.CustomRuleEntity
+import dev.nullgate.app.data.DbCompileMeta
 import dev.nullgate.app.data.FilterListEntity
 import dev.nullgate.app.data.InstalledAppsSource
 import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
+import dev.nullgate.app.vpn.AnalyticsSnapshotDto
 import dev.nullgate.app.vpn.DomainLookupResultDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.PrivateDnsStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -25,6 +29,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -34,17 +42,42 @@ import java.util.concurrent.atomic.AtomicBoolean
 class NullgateViewModel(
     private val preferencesStore: PreferencesStore? = null,
     private val installedAppsSource: InstalledAppsSource? = null,
+    private val database: NullgateDatabase? = null,
     private val onConfigApplied: ((config: NullgateConfig, rebuildTunnel: Boolean) -> Unit)? = null,
+    private val onSyncRequested: ((compileOnly: Boolean) -> Unit)? = null,
+    private val onReadLiveStats: (() -> Pair<AnalyticsSnapshotDto?, DbCompileMeta?>)? = null,
+    private val onLookupDomainNative: ((String) -> DomainLookupResultDto?)? = null,
     initialState: NullgateUiState = NullgateUiState(),
     private val autoStartClock: Boolean = true,
     private val tunnelRebuildDebounceMs: Long = 350L
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        if (installedAppsSource != null) {
-            initialState.copy(installedApps = emptyList(), isLoadingApps = true).syncAppBypassFlags()
-        } else {
-            initialState.syncAppBypassFlags()
+        run {
+            var base = initialState
+            if (database != null) {
+                base = base.copy(
+                    totalQueries = 0L,
+                    blockedQueries = 0L,
+                    cachedQueries = 0L,
+                    allowedQueries = 0L,
+                    dbRules = 0L,
+                    dbMmapBytes = 0L,
+                    engineRssMb = 0.0,
+                    lastSyncLabel = "Not synced yet",
+                    hourly24h = List(24) { HourlyTrafficPoint(it, 0L, 0L, 0L) },
+                    queries = emptyList(),
+                    customRules = emptyList(),
+                    listAttribution = emptyList(),
+                    topBlockedDomains = emptyList(),
+                    qtypeCounts = emptyMap(),
+                    latencyBuckets = emptyList()
+                )
+            }
+            if (installedAppsSource != null) {
+                base = base.copy(installedApps = emptyList(), isLoadingApps = true)
+            }
+            base.syncAppBypassFlags()
         }
     )
     val uiState: StateFlow<NullgateUiState> = _uiState.asStateFlow()
@@ -55,6 +88,9 @@ class NullgateViewModel(
     private var pauseTickerJob: Job? = null
     private var tunnelRebuildJob: Job? = null
     private var refreshAppsJob: Job? = null
+    private var refreshTelemetryJob: Job? = null
+    private var syncDebounceJob: Job? = null
+    private var lastSyncedToastAtMs: Long = 0L
 
     init {
         if (preferencesStore != null) {
@@ -72,11 +108,219 @@ class NullgateViewModel(
                 }
             }
         }
+        if (database != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { NullgateDatabase.seedAndMigrateDefaults(database.filterListDao()) }
+            }
+            viewModelScope.launch {
+                database.filterListDao().observeAll().collect { lists ->
+                    if (lists.isNotEmpty()) {
+                        _uiState.update { it.copy(filterLists = lists) }
+                    }
+                }
+            }
+            viewModelScope.launch {
+                database.customRuleDao().observeAll().collect { rules ->
+                    _uiState.update { it.copy(customRules = rules) }
+                }
+            }
+            refreshLiveTelemetry()
+        }
         if (installedAppsSource != null) {
             refreshInstalledApps()
         }
         if (autoStartClock && initialState.gateStatus == GateStatus.PAUSED && initialState.pauseRemainingSec > 0) {
             startPauseCountdownLoop()
+        }
+    }
+
+    /**
+     * Pulls live Room queries/rollups and cross-process `:vpn` stats snapshot without
+     * waking or binding `:vpn`. Safe to call on resume and on a gentle foreground timer.
+     */
+    fun refreshLiveTelemetry() {
+        val db = database ?: return
+        if (refreshTelemetryJob?.isActive == true) return
+        refreshTelemetryJob = viewModelScope.launch(Dispatchers.IO) {
+            val statsPair = runCatching { onReadLiveStats?.invoke() }.getOrNull()
+            val liveStats = statsPair?.first
+            val dbMeta = statsPair?.second
+            val recentLogs = runCatching { db.queryLogDao().getRecent(250) }.getOrDefault(emptyList())
+            val since24h = System.currentTimeMillis() - 86_400_000L
+            val dailyCounts = runCatching { db.queryLogDao().getCountsSince(since24h) }.getOrNull()
+            val topBlocked = runCatching { db.queryLogDao().getTopBlockedSince(since24h, 5) }
+                .getOrDefault(emptyList())
+            val rollups = runCatching { db.hourlyRollupDao().getRecentHours(24) }
+                .getOrDefault(emptyList())
+
+            val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+            val queryItems = recentLogs.map { row ->
+                val outcome = when (row.outcome.lowercase(Locale.US)) {
+                    "blocked" -> QueryOutcome.BLOCKED
+                    "cached" -> QueryOutcome.CACHED
+                    else -> QueryOutcome.ALLOWED
+                }
+                QueryItem(
+                    id = row.id,
+                    domain = row.domain,
+                    qtype = row.qtype,
+                    outcome = outcome,
+                    listName = row.listName.ifBlank {
+                        when (outcome) {
+                            QueryOutcome.BLOCKED -> "Filter list"
+                            QueryOutcome.CACHED -> "Cache"
+                            QueryOutcome.ALLOWED -> "Upstream"
+                        }
+                    },
+                    latencyUs = row.latencyUs,
+                    timeLabel = timeFmt.format(Date(row.timestampMs))
+                )
+            }
+
+            // Prefer persisted 24h Room aggregate so Pause -> Resume or engine restart
+            // never resets "Blocked today" back to zero, while folding in live session counts.
+            val roomTotal = dailyCounts?.totalCount ?: recentLogs.size.toLong()
+            val roomBlocked = dailyCounts?.blockedCount
+                ?: recentLogs.count { it.outcome.equals("blocked", ignoreCase = true) }.toLong()
+            val roomCached = dailyCounts?.cachedCount
+                ?: recentLogs.count { it.outcome.equals("cached", ignoreCase = true) }.toLong()
+            val roomAllowed = (roomTotal - roomBlocked - roomCached).coerceAtLeast(0L)
+
+            val sessionTotal = liveStats?.totalQueries ?: 0L
+            val useSession = sessionTotal > roomTotal
+            val total = if (useSession) sessionTotal else roomTotal
+            val blocked = if (useSession) (liveStats?.blockedQueries ?: roomBlocked) else roomBlocked
+            val cached = if (useSession) (liveStats?.cachedQueries ?: roomCached) else roomCached
+            val allowed = if (useSession) (liveStats?.allowedQueries ?: roomAllowed) else roomAllowed
+
+            val effectiveRules = liveStats?.dbRules?.takeIf { it > 0L }
+                ?: dbMeta?.rules?.takeIf { it > 0L }
+                ?: 0L
+            val effectiveBytes = liveStats?.dbMmapBytes?.takeIf { it > 0L }
+                ?: dbMeta?.fileBytes?.takeIf { it > 0L }
+                ?: 0L
+            val rssMb = liveStats?.processRssKib?.takeIf { it > 0L }?.let { it / 1024.0 } ?: 0.0
+
+            val hourlyPoints = if (liveStats != null && liveStats.hourly24h.isNotEmpty()) {
+                liveStats.hourly24h.map {
+                    HourlyTrafficPoint(it.hour, it.blocked, it.cached, it.allowed)
+                }
+            } else if (rollups.isNotEmpty()) {
+                val sorted = rollups.sortedBy { it.hourEpoch }
+                sorted.mapIndexed { idx, r ->
+                    HourlyTrafficPoint(idx, r.blockedCount, r.cachedCount, r.allowedCount)
+                }
+            } else {
+                List(24) { HourlyTrafficPoint(it, 0L, 0L, 0L) }
+            }
+
+            val totalListHits = liveStats?.listHits?.sumOf { it.hits }?.coerceAtLeast(1L) ?: 1L
+            val attribution = liveStats?.listHits?.map { hit ->
+                ListAttributionItem(
+                    name = hit.name,
+                    hits = hit.hits,
+                    share = hit.hits.toFloat() / totalListHits.toFloat()
+                )
+            } ?: emptyList()
+
+            val topDomains = topBlocked.map { agg ->
+                TopDomainItem(
+                    domain = agg.domain,
+                    hits = agg.hits,
+                    listName = agg.listName
+                )
+            }
+
+            val syncLabel = when {
+                dbMeta != null && dbMeta.syncedAtMs > 0L -> formatRelativeSync(dbMeta.syncedAtMs)
+                effectiveRules > 0L -> "Synced"
+                else -> "Waiting to sync"
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    totalQueries = total,
+                    blockedQueries = blocked,
+                    cachedQueries = cached,
+                    allowedQueries = allowed,
+                    dbRules = if (effectiveRules > 0L) effectiveRules else state.dbRules,
+                    dbMmapBytes = if (effectiveBytes > 0L) effectiveBytes else state.dbMmapBytes,
+                    engineRssMb = if (rssMb > 0.0) rssMb else state.engineRssMb,
+                    lastSyncLabel = syncLabel,
+                    hourly24h = hourlyPoints,
+                    queries = queryItems,
+                    listAttribution = attribution,
+                    topBlockedDomains = topDomains,
+                    qtypeCounts = liveStats?.qtypeCounts?.takeIf { it.isNotEmpty() } ?: state.qtypeCounts
+                )
+            }
+        }
+    }
+
+    fun onWorkSyncStateChanged(
+        isSyncing: Boolean,
+        succeeded: Boolean = false,
+        failed: Boolean = false,
+        compiledRules: Int = 0,
+        compiledBytes: Long = 0L
+    ) {
+        if (isSyncing) {
+            _uiState.update {
+                it.copy(
+                    syncProgress = SyncProgressState(
+                        isSyncing = true,
+                        statusText = "Updating filter lists…",
+                        progress = 0.65f
+                    )
+                )
+            }
+            return
+        }
+
+        if (succeeded && compiledRules > 0) {
+            val now = System.currentTimeMillis()
+            val showToast = (now - lastSyncedToastAtMs) > 2_000L
+            lastSyncedToastAtMs = now
+            _uiState.update {
+                it.copy(
+                    syncProgress = SyncProgressState(isSyncing = false),
+                    dbRules = compiledRules.toLong(),
+                    dbMmapBytes = if (compiledBytes > 0L) compiledBytes else it.dbMmapBytes,
+                    lastSyncLabel = "Updated just now",
+                    transientMessage = if (showToast) "Updated %,d domains".format(compiledRules) else it.transientMessage
+                )
+            }
+            refreshLiveTelemetry()
+        } else if (failed) {
+            _uiState.update {
+                it.copy(
+                    syncProgress = SyncProgressState(isSyncing = false),
+                    transientMessage = "Filter list update failed — check connection"
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(syncProgress = SyncProgressState(isSyncing = false))
+            }
+        }
+    }
+
+    private fun formatRelativeSync(syncedAtMs: Long): String {
+        val elapsedSec = ((System.currentTimeMillis() - syncedAtMs) / 1_000L).coerceAtLeast(0L)
+        return when {
+            elapsedSec < 60L -> "Updated just now"
+            elapsedSec < 3_600L -> "Synced ${elapsedSec / 60L}m ago"
+            elapsedSec < 86_400L -> "Synced ${elapsedSec / 3_600L}h ago"
+            else -> "Synced ${elapsedSec / 86_400L}d ago"
+        }
+    }
+
+    private fun scheduleRuleRecompile(compileOnly: Boolean = true) {
+        val trigger = onSyncRequested ?: return
+        syncDebounceJob?.cancel()
+        syncDebounceJob = viewModelScope.launch {
+            delay(250L)
+            trigger(compileOnly)
         }
     }
 
@@ -330,6 +574,12 @@ class NullgateViewModel(
                 )
             )
         }
+        database?.let { db ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { db.customRuleDao().upsert(nextRule) }
+            }
+            scheduleRuleRecompile(compileOnly = true)
+        }
     }
 
     fun undoLastOverride() {
@@ -358,6 +608,18 @@ class NullgateViewModel(
                 transientMessage = "Restored ${undo.domain}"
             )
         }
+        database?.let { db ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    if (undo.previousRule != null) {
+                        db.customRuleDao().upsert(undo.previousRule)
+                    } else {
+                        db.customRuleDao().deleteByDomain(undo.domain)
+                    }
+                }
+            }
+            scheduleRuleRecompile(compileOnly = true)
+        }
     }
 
     fun clearPendingUndo() {
@@ -369,20 +631,34 @@ class NullgateViewModel(
     // =========================================================================
 
     fun toggleFilterList(id: Int) {
+        var newEnabled: Boolean? = null
         _uiState.update { state ->
             val updated = state.filterLists.map { list ->
-                if (list.id == id) list.copy(enabled = !list.enabled) else list
+                if (list.id == id) {
+                    newEnabled = !list.enabled
+                    list.copy(enabled = !list.enabled)
+                } else {
+                    list
+                }
             }
             val totalRules = updated.filter { it.enabled }.sumOf { it.ruleCount.toLong() }
             state.copy(
                 filterLists = updated,
-                dbRules = totalRules,
-                dbMmapBytes = (totalRules * 39L).coerceAtLeast(4096L)
+                dbRules = if (database == null) totalRules else state.dbRules,
+                dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes
             )
+        }
+        val enabled = newEnabled
+        if (database != null && enabled != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { database.filterListDao().setEnabled(id, enabled) }
+            }
+            scheduleRuleRecompile(compileOnly = true)
         }
     }
 
     fun applyStarterProfile(preset: RuleProfilePreset) {
+        var updatedLists: List<FilterListEntity> = emptyList()
         _uiState.update { state ->
             val updated = state.filterLists.map { list ->
                 if (list.isCustom) {
@@ -396,23 +672,30 @@ class NullgateViewModel(
                     list.copy(enabled = enabled)
                 }
             }
+            updatedLists = updated
             val totalRules = updated.filter { it.enabled }.sumOf { it.ruleCount.toLong() }
             state.copy(
                 filterLists = updated,
-                dbRules = totalRules,
-                dbMmapBytes = (totalRules * 39L).coerceAtLeast(4096L),
+                dbRules = if (database == null) totalRules else state.dbRules,
+                dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
                 transientMessage = "Applied ${preset.label} preset"
             )
+        }
+        if (database != null && updatedLists.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { database.filterListDao().upsertAll(updatedLists) }
+            }
+            scheduleRuleRecompile(compileOnly = true)
         }
     }
 
     fun addCustomRule(domain: String, action: String, wildcard: Boolean) {
-        val trimmed = domain.trim().lowercase()
+        val trimmed = domain.replace(Regex("\\s+"), "").lowercase()
         val isWildcard = wildcard || trimmed.startsWith("*.")
         val clean = trimmed.removePrefix("*.")
         if (clean.isEmpty() || !clean.contains('.')) return
         val rule = CustomRuleEntity(
-            id = System.currentTimeMillis(),
+            id = if (database != null) 0L else System.currentTimeMillis(),
             domain = clean,
             action = action,
             wildcard = isWildcard,
@@ -428,6 +711,12 @@ class NullgateViewModel(
                 transientMessage = "${if (action == "allow") "Allowed" else "Blocked"} $display"
             )
         }
+        if (database != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { database.customRuleDao().upsert(rule) }
+            }
+            scheduleRuleRecompile(compileOnly = true)
+        }
     }
 
     fun removeCustomRule(domain: String) {
@@ -438,12 +727,19 @@ class NullgateViewModel(
                 }
             )
         }
+        if (database != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { database.customRuleDao().deleteByDomain(domain) }
+            }
+            scheduleRuleRecompile(compileOnly = true)
+        }
     }
 
     fun addCustomFilterList(name: String, url: String) {
         val cleanName = name.trim()
         val cleanUrl = url.trim()
         if (cleanName.isEmpty() || !cleanUrl.startsWith("https://")) return
+        var createdItem: FilterListEntity? = null
         _uiState.update { state ->
             val nextId = (state.filterLists.maxOfOrNull { it.id } ?: 10) + 1
             val item = FilterListEntity(
@@ -456,14 +752,36 @@ class NullgateViewModel(
                 ruleCount = 0,
                 isCustom = true
             )
+            createdItem = item
             state.copy(
                 filterLists = state.filterLists + item,
                 transientMessage = "Added $cleanName"
             )
         }
+        val item = createdItem
+        if (database != null && item != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { database.filterListDao().upsert(item) }
+            }
+            scheduleRuleRecompile(compileOnly = false)
+        }
     }
 
     fun triggerFilterSync() {
+        val trigger = onSyncRequested
+        if (trigger != null) {
+            _uiState.update {
+                it.copy(
+                    syncProgress = SyncProgressState(
+                        isSyncing = true,
+                        statusText = "Updating filter lists…",
+                        progress = 0.5f
+                    )
+                )
+            }
+            trigger(false)
+            return
+        }
         viewModelScope.launch {
             val rulesCount = _uiState.value.filterLists.filter { it.enabled }.sumOf { it.ruleCount }
                 .coerceAtLeast(468_194)
@@ -602,8 +920,16 @@ class NullgateViewModel(
     }
 
     fun testDomainLookup(handle: Long = 0L) {
-        val domain = _uiState.value.domainTestInput.trim()
+        val domain = _uiState.value.domainTestInput.replace(Regex("\\s+"), "")
         if (domain.isEmpty()) return
+        val nativeLookup = onLookupDomainNative
+        if (nativeLookup != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val parsed = runCatching { nativeLookup(domain) }.getOrNull()
+                _uiState.update { it.copy(domainTestResult = parsed) }
+            }
+            return
+        }
         val raw = NativeBridge.lookupDomain(handle, domain)
         val parsed = runCatching {
             NativeBridge.json.decodeFromString<DomainLookupResultDto>(raw)
