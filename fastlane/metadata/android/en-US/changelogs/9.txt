@@ -1,0 +1,5 @@
+Nullgate v0.4.0-beta:
+• Faster parallel filter list downloads with live byte progress and stale-cache fallback on timeouts.
+• Configurable auto-update cadence (Daily, 3 days, Weekly) and Wi-Fi-only toggle under Settings → Advanced.
+• Full portable .json backup & restore via Android Storage Access Framework covering settings, filter lists, and custom rules (zero query history).
+• Improved Settings → Advanced auto-scroll and compact scrollable Paste JSON field.

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.BuildConfig
 import dev.nullgate.app.data.AutoSyncInterval
@@ -721,7 +723,10 @@ fun SettingsScreen(
                                 placeholder = "Paste Nullgate backup JSON",
                                 description = "Import backup JSON",
                                 singleLine = false,
-                                minHeight = 88.dp
+                                minLines = 3,
+                                maxLines = 6,
+                                minHeight = 88.dp,
+                                maxHeight = 164.dp
                             )
                             importError?.let { err ->
                                 Text(
@@ -988,16 +993,21 @@ private fun SettingsTextField(
     placeholder: String,
     description: String,
     singleLine: Boolean = true,
-    minHeight: androidx.compose.ui.unit.Dp = 48.dp,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    minHeight: Dp = 48.dp,
+    maxHeight: Dp = Dp.Unspecified,
     imeAction: ImeAction = ImeAction.Done,
     onDone: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
+    val resolvedMaxLines = if (singleLine) 1 else maxLines.coerceAtLeast(1)
+    val resolvedMinLines = if (singleLine) 1 else minLines.coerceIn(1, resolvedMaxLines)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = minHeight)
+            .heightIn(min = minHeight, max = maxHeight)
             .clip(NullgateRadii.FieldShape)
             .background(colors.surfaceSubtle)
             .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -1014,6 +1024,8 @@ private fun SettingsTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = singleLine,
+            minLines = resolvedMinLines,
+            maxLines = resolvedMaxLines,
             textStyle = NullgateTextStyles.BodySmall.copy(color = colors.textPrimary),
             cursorBrush = SolidColor(colors.textPrimary),
             keyboardOptions = KeyboardOptions(
