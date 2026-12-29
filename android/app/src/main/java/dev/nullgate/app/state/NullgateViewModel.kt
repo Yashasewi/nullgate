@@ -12,6 +12,8 @@ import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.PreferencesStore
 import dev.nullgate.app.data.SampleTelemetry
+import dev.nullgate.app.data.SuggestedFilterCatalog
+import dev.nullgate.app.data.SuggestedFilterList
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.vpn.AnalyticsSnapshotDto
@@ -47,6 +49,8 @@ class NullgateViewModel(
     private val onSyncRequested: ((compileOnly: Boolean) -> Unit)? = null,
     private val onReadLiveStats: (() -> Pair<AnalyticsSnapshotDto?, DbCompileMeta?>)? = null,
     private val onLookupDomainNative: ((String) -> DomainLookupResultDto?)? = null,
+    private val onSeedFilterLists: (suspend (NullgateDatabase) -> Unit)? = null,
+    private val onFilterListRemoved: ((Int) -> Unit)? = null,
     initialState: NullgateUiState = NullgateUiState(),
     private val autoStartClock: Boolean = true,
     private val tunnelRebuildDebounceMs: Long = 350L
@@ -109,14 +113,18 @@ class NullgateViewModel(
             }
         }
         if (database != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { NullgateDatabase.seedAndMigrateDefaults(database.filterListDao()) }
-            }
             viewModelScope.launch {
-                database.filterListDao().observeAll().collect { lists ->
-                    if (lists.isNotEmpty()) {
-                        _uiState.update { it.copy(filterLists = lists) }
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (onSeedFilterLists != null) {
+                            onSeedFilterLists.invoke(database)
+                        } else {
+                            NullgateDatabase.seedAndMigrateDefaults(database.filterListDao())
+                        }
                     }
+                }
+                database.filterListDao().observeAll().collect { lists ->
+                    _uiState.update { it.copy(filterLists = lists) }
                 }
             }
             viewModelScope.launch {
@@ -193,11 +201,12 @@ class NullgateViewModel(
             val cached = if (useSession) (liveStats?.cachedQueries ?: roomCached) else roomCached
             val allowed = if (useSession) (liveStats?.allowedQueries ?: roomAllowed) else roomAllowed
 
+            val hasSyncedMeta = dbMeta != null && dbMeta.syncedAtMs > 0L
             val effectiveRules = liveStats?.dbRules?.takeIf { it > 0L }
-                ?: dbMeta?.rules?.takeIf { it > 0L }
+                ?: dbMeta?.rules?.takeIf { it > 0L || hasSyncedMeta }
                 ?: 0L
             val effectiveBytes = liveStats?.dbMmapBytes?.takeIf { it > 0L }
-                ?: dbMeta?.fileBytes?.takeIf { it > 0L }
+                ?: dbMeta?.fileBytes?.takeIf { it > 0L || hasSyncedMeta }
                 ?: 0L
             val rssMb = liveStats?.processRssKib?.takeIf { it > 0L }?.let { it / 1024.0 } ?: 0.0
 
@@ -243,8 +252,8 @@ class NullgateViewModel(
                     blockedQueries = blocked,
                     cachedQueries = cached,
                     allowedQueries = allowed,
-                    dbRules = if (effectiveRules > 0L) effectiveRules else state.dbRules,
-                    dbMmapBytes = if (effectiveBytes > 0L) effectiveBytes else state.dbMmapBytes,
+                    dbRules = if (effectiveRules > 0L || hasSyncedMeta) effectiveRules else state.dbRules,
+                    dbMmapBytes = if (effectiveBytes > 0L || hasSyncedMeta) effectiveBytes else state.dbMmapBytes,
                     engineRssMb = if (rssMb > 0.0) rssMb else state.engineRssMb,
                     lastSyncLabel = syncLabel,
                     hourly24h = hourlyPoints,
@@ -277,17 +286,22 @@ class NullgateViewModel(
             return
         }
 
-        if (succeeded && compiledRules > 0) {
+        if (succeeded) {
             val now = System.currentTimeMillis()
             val showToast = (now - lastSyncedToastAtMs) > 2_000L
             lastSyncedToastAtMs = now
+            val msg = if (compiledRules > 0) {
+                "Updated %,d domains".format(compiledRules)
+            } else {
+                "Filter lists updated (0 active)"
+            }
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(isSyncing = false),
                     dbRules = compiledRules.toLong(),
                     dbMmapBytes = if (compiledBytes > 0L) compiledBytes else it.dbMmapBytes,
                     lastSyncLabel = "Updated just now",
-                    transientMessage = if (showToast) "Updated %,d domains".format(compiledRules) else it.transientMessage
+                    transientMessage = if (showToast) msg else it.transientMessage
                 )
             }
             refreshLiveTelemetry()
@@ -641,7 +655,7 @@ class NullgateViewModel(
                     list
                 }
             }
-            val totalRules = updated.filter { it.enabled }.sumOf { it.ruleCount.toLong() }
+            val totalRules = estimateLocalRuleCount(updated)
             state.copy(
                 filterLists = updated,
                 dbRules = if (database == null) totalRules else state.dbRules,
@@ -657,23 +671,117 @@ class NullgateViewModel(
         }
     }
 
-    fun applyStarterProfile(preset: RuleProfilePreset) {
-        var updatedLists: List<FilterListEntity> = emptyList()
+    fun addSuggestedFilterList(suggestion: SuggestedFilterList) {
+        val targetUrl = SuggestedFilterCatalog.normalizedUrl(suggestion.url)
+        var addedEntity: FilterListEntity? = null
+        var reenabledId: Int? = null
+
         _uiState.update { state ->
-            val updated = state.filterLists.map { list ->
+            val existing = state.filterLists.firstOrNull {
+                it.id == suggestion.id || SuggestedFilterCatalog.normalizedUrl(it.url) == targetUrl
+            }
+            when {
+                existing != null && existing.enabled -> state
+                existing != null -> {
+                    reenabledId = existing.id
+                    val updated = state.filterLists.map {
+                        if (it.id == existing.id) it.copy(enabled = true) else it
+                    }
+                    val totalRules = estimateLocalRuleCount(updated)
+                    state.copy(
+                        filterLists = updated,
+                        dbRules = if (database == null) totalRules else state.dbRules,
+                        dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
+                        transientMessage = "Enabled ${existing.name}"
+                    )
+                }
+                else -> {
+                    val entity = suggestion.toEntity(enabled = true)
+                    addedEntity = entity
+                    val updated = state.filterLists + entity
+                    val totalRules = estimateLocalRuleCount(updated)
+                    state.copy(
+                        filterLists = updated,
+                        dbRules = if (database == null) totalRules else state.dbRules,
+                        dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
+                        transientMessage = "Added ${suggestion.name}"
+                    )
+                }
+            }
+        }
+
+        if (database != null) {
+            val entity = addedEntity
+            val existingId = reenabledId
+            when {
+                entity != null -> {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching { database.filterListDao().upsert(entity) }
+                    }
+                    scheduleRuleRecompile(compileOnly = false)
+                }
+                existingId != null -> {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching { database.filterListDao().setEnabled(existingId, true) }
+                    }
+                    scheduleRuleRecompile(compileOnly = true)
+                }
+            }
+        }
+    }
+
+    fun removeFilterList(id: Int) {
+        var removedList: FilterListEntity? = null
+        _uiState.update { state ->
+            val target = state.filterLists.firstOrNull { it.id == id } ?: return@update state
+            removedList = target
+            val updated = state.filterLists.filterNot { it.id == id }
+            val totalRules = estimateLocalRuleCount(updated)
+            state.copy(
+                filterLists = updated,
+                dbRules = if (database == null) totalRules else state.dbRules,
+                dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
+                transientMessage = "Removed ${target.name}"
+            )
+        }
+        val removed = removedList ?: return
+        if (database != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { database.filterListDao().deleteById(removed.id) }
+                runCatching { onFilterListRemoved?.invoke(removed.id) }
+            }
+            scheduleRuleRecompile(compileOnly = true)
+        }
+    }
+
+    fun applyStarterProfile(preset: RuleProfilePreset) {
+        val targetIds = preset.listIds
+        var updatedLists: List<FilterListEntity> = emptyList()
+        var needsDownload = false
+
+        _uiState.update { state ->
+            val existingUpdated = state.filterLists.map { list ->
                 if (list.isCustom) {
                     list
                 } else {
-                    val enabled = when (preset) {
-                        RuleProfilePreset.BALANCED -> list.id == 0 || list.id == 1
-                        RuleProfilePreset.STRICT -> true
-                        RuleProfilePreset.MINIMAL -> list.id == 0
+                    val enabled = list.id in targetIds
+                    if (enabled && list.lastSyncedMs == 0L) {
+                        needsDownload = true
                     }
                     list.copy(enabled = enabled)
                 }
             }
+            val presentIds = existingUpdated.map { it.id }.toSet()
+            val addedMissing = targetIds
+                .filterNot { it in presentIds }
+                .mapNotNull { SuggestedFilterCatalog.byId(it)?.toEntity(enabled = true) }
+            if (addedMissing.isNotEmpty()) {
+                needsDownload = true
+            }
+            val updated = (existingUpdated + addedMissing)
+                .sortedWith(compareBy<FilterListEntity> { it.isCustom }.thenBy { it.id })
             updatedLists = updated
-            val totalRules = updated.filter { it.enabled }.sumOf { it.ruleCount.toLong() }
+            val totalRules = estimateLocalRuleCount(updated)
             state.copy(
                 filterLists = updated,
                 dbRules = if (database == null) totalRules else state.dbRules,
@@ -685,9 +793,17 @@ class NullgateViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { database.filterListDao().upsertAll(updatedLists) }
             }
-            scheduleRuleRecompile(compileOnly = true)
+            scheduleRuleRecompile(compileOnly = !needsDownload)
         }
     }
+
+    private fun estimateLocalRuleCount(lists: List<FilterListEntity>): Long =
+        lists.filter { it.enabled }.sumOf { list ->
+            val count = list.ruleCount.takeIf { it > 0 }
+                ?: SuggestedFilterCatalog.byId(list.id)?.estimatedRules
+                ?: 0
+            count.toLong()
+        }
 
     fun addCustomRule(domain: String, action: String, wildcard: Boolean) {
         val trimmed = domain.replace(Regex("\\s+"), "").lowercase()
@@ -739,9 +855,19 @@ class NullgateViewModel(
         val cleanName = name.trim()
         val cleanUrl = url.trim()
         if (cleanName.isEmpty() || !cleanUrl.startsWith("https://")) return
+        val normalizedTarget = SuggestedFilterCatalog.normalizedUrl(cleanUrl)
         var createdItem: FilterListEntity? = null
         _uiState.update { state ->
-            val nextId = (state.filterLists.maxOfOrNull { it.id } ?: 10) + 1
+            val duplicate = state.filterLists.firstOrNull {
+                SuggestedFilterCatalog.normalizedUrl(it.url) == normalizedTarget
+            }
+            if (duplicate != null) {
+                return@update state.copy(transientMessage = "${duplicate.name} is already in your lists")
+            }
+            val nextId = maxOf(
+                SuggestedFilterCatalog.CUSTOM_LIST_MIN_ID,
+                (state.filterLists.maxOfOrNull { it.id } ?: (SuggestedFilterCatalog.CUSTOM_LIST_MIN_ID - 1)) + 1
+            )
             val item = FilterListEntity(
                 id = nextId,
                 name = cleanName,

@@ -27,10 +27,15 @@ enum class ActivityFilter(val label: String) {
     ALLOWED("Allowed")
 }
 
-enum class RuleProfilePreset(val label: String, val subtitle: String, val ruleEstimate: String) {
-    MINIMAL("Light", "OISD Big only", "249k rules"),
-    BALANCED("Standard", "OISD Big and HaGeZi", "420k rules"),
-    STRICT("Strict", "All 3 lists enabled", "468k rules")
+enum class RuleProfilePreset(
+    val label: String,
+    val subtitle: String,
+    val ruleEstimate: String,
+    val listIds: Set<Int>
+) {
+    MINIMAL("Light", "OISD Big only", "~220k rules", setOf(0)),
+    BALANCED("Standard", "OISD Big + HaGeZi Multi Pro", "~360k rules", setOf(0, 11)),
+    STRICT("Strict", "OISD Big + HaGeZi Ultimate + Threat Intel", "~480k rules", setOf(0, 1, 12))
 }
 
 data class QueryItem(
@@ -110,8 +115,8 @@ data class NullgateUiState(
     val blockedQueries: Long = 4_962L,
     val cachedQueries: Long = 9_140L,
     val allowedQueries: Long = 2_208L,
-    val dbRules: Long = 420_330L,
-    val dbMmapBytes: Long = 16_392_870L,
+    val dbRules: Long = 219_794L,
+    val dbMmapBytes: Long = 8_940_000L,
     val engineRssMb: Double = 19.8,
     val medianLatencyMs: Double = 0.4,
     val p95LatencyMs: Double = 14.2,

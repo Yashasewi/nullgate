@@ -109,6 +109,9 @@ interface FilterListDao {
     @Query("UPDATE filter_lists SET enabled = :enabled WHERE id = :id")
     suspend fun setEnabled(id: Int, enabled: Boolean)
 
+    @Query("DELETE FROM filter_lists WHERE id = :id")
+    suspend fun deleteById(id: Int)
+
     @Query("DELETE FROM filter_lists WHERE id = :id AND isCustom = 1")
     suspend fun deleteCustom(id: Int)
 

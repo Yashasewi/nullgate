@@ -41,37 +41,16 @@ abstract class NullgateDatabase : RoomDatabase() {
             }
         }
 
+        private const val SEED_PREFS = "nullgate_seed_prefs"
+        private const val KEY_LISTS_SEEDED = "starter_lists_seeded_v1"
+
+        /**
+         * Brand-new installs start with 1 lightweight recommended list (`OISD Big`).
+         * Zero blocklists are bundled in the APK — everything is fetched on-device from
+         * upstream HTTPS sources, and additional lists live in [SuggestedFilterCatalog].
+         */
         val DEFAULT_FILTER_LISTS = listOf(
-            FilterListEntity(
-                id = 0,
-                name = "OISD Big",
-                description = "Everyday ads and trackers without breaking sites",
-                url = "https://big.oisd.nl/domainswild",
-                category = "Standard",
-                enabled = true,
-                ruleCount = 219_794,
-                lastSyncedMs = 0L
-            ),
-            FilterListEntity(
-                id = 1,
-                name = "HaGeZi Ultimate",
-                description = "Stronger tracker and telemetry blocking",
-                url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate.txt",
-                category = "Strict",
-                enabled = true,
-                ruleCount = 307_863,
-                lastSyncedMs = 0L
-            ),
-            FilterListEntity(
-                id = 2,
-                name = "StevenBlack",
-                description = "Classic blocklist for adware and malware",
-                url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-                category = "Core",
-                enabled = false,
-                ruleCount = 85_523,
-                lastSyncedMs = 0L
-            )
+            SuggestedFilterCatalog.OISD_BIG.toEntity(enabled = true)
         )
 
         private val LEGACY_URL_UPGRADES = mapOf(
@@ -80,11 +59,22 @@ abstract class NullgateDatabase : RoomDatabase() {
                 "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate.txt"
         )
 
-        suspend fun seedAndMigrateDefaults(filterDao: FilterListDao) {
+        suspend fun seedAndMigrateDefaults(filterDao: FilterListDao, context: Context? = null) {
+            val prefs = context?.applicationContext?.getSharedPreferences(SEED_PREFS, Context.MODE_PRIVATE)
+            val alreadySeeded = prefs?.getBoolean(KEY_LISTS_SEEDED, false) ?: false
+
             if (filterDao.count() == 0) {
-                filterDao.upsertAll(DEFAULT_FILTER_LISTS)
+                if (!alreadySeeded) {
+                    filterDao.upsertAll(DEFAULT_FILTER_LISTS)
+                    prefs?.edit()?.putBoolean(KEY_LISTS_SEEDED, true)?.apply()
+                }
                 return
             }
+
+            if (!alreadySeeded) {
+                prefs?.edit()?.putBoolean(KEY_LISTS_SEEDED, true)?.apply()
+            }
+
             val existing = filterDao.getAll()
             existing.forEach { list ->
                 val upgraded = LEGACY_URL_UPGRADES[list.url]

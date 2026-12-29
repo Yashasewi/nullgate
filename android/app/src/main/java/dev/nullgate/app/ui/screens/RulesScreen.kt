@@ -2,7 +2,9 @@ package dev.nullgate.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +36,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -39,6 +44,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.nullgate.app.data.SuggestedFilterCatalog
+import dev.nullgate.app.data.SuggestedFilterList
+import dev.nullgate.app.data.SuggestedListCategory
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.RuleProfilePreset
 import dev.nullgate.app.ui.components.CalmHairline
@@ -54,6 +62,8 @@ import dev.nullgate.app.ui.theme.NullgateTheme
 fun RulesScreen(
     state: NullgateUiState,
     onToggleFilterList: (Int) -> Unit,
+    onAddSuggestedList: (SuggestedFilterList) -> Unit,
+    onRemoveFilterList: (Int) -> Unit,
     onApplyPreset: (RuleProfilePreset) -> Unit,
     onSyncNow: () -> Unit,
     onAddCustomRule: (domain: String, action: String, wildcard: Boolean) -> Unit,
@@ -69,18 +79,27 @@ fun RulesScreen(
     var newListName by remember { mutableStateOf("") }
     var newListUrl by remember { mutableStateOf("") }
     var addListError by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember { mutableStateOf<SuggestedListCategory?>(null) }
     var customRulesExpanded by remember { mutableStateOf(false) }
 
-    val builtInLists = remember(state.filterLists) { state.filterLists.filter { !it.isCustom } }
-    val activePreset: RuleProfilePreset? = remember(builtInLists) {
-        val oisd = builtInLists.any { it.id == 0 && it.enabled }
-        val hagezi = builtInLists.any { it.id == 1 && it.enabled }
-        val steven = builtInLists.any { it.id == 2 && it.enabled }
-        when {
-            oisd && !hagezi && !steven -> RuleProfilePreset.MINIMAL
-            oisd && hagezi && !steven -> RuleProfilePreset.BALANCED
-            oisd && hagezi && steven -> RuleProfilePreset.STRICT
-            else -> null
+    val activePreset: RuleProfilePreset? = remember(state.filterLists) {
+        val enabledCatalogIds = state.filterLists
+            .filter { !it.isCustom && it.enabled }
+            .map { it.id }
+            .toSet()
+        RuleProfilePreset.entries.firstOrNull { it.listIds == enabledCatalogIds }
+    }
+    val visibleSuggestions = remember(selectedCategory, state.filterLists) {
+        SuggestedFilterCatalog.byCategory(selectedCategory).sortedBy { suggestion ->
+            val targetUrl = SuggestedFilterCatalog.normalizedUrl(suggestion.url)
+            val existing = state.filterLists.firstOrNull {
+                it.id == suggestion.id || SuggestedFilterCatalog.normalizedUrl(it.url) == targetUrl
+            }
+            when {
+                existing == null -> 0
+                !existing.enabled -> 1
+                else -> 2
+            }
         }
     }
 
@@ -152,7 +171,7 @@ fun RulesScreen(
             )
         }
 
-        // Filter lists (open hairline-divided full-row toggleable rows)
+        // Your active/added filter lists + Add custom HTTPS URL
         item {
             Spacer(modifier = Modifier.height(28.dp))
             Row(
@@ -161,7 +180,7 @@ fun RulesScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Filter lists",
+                    text = "Your lists",
                     style = NullgateTextStyles.SectionTitle,
                     color = colors.textSecondary
                 )
@@ -175,7 +194,7 @@ fun RulesScreen(
                     contentAlignment = Alignment.CenterEnd
                 ) {
                     Text(
-                        text = if (showAddListForm) "Cancel" else "Add list",
+                        text = if (showAddListForm) "Cancel" else "Add URL",
                         style = NullgateTextStyles.ButtonSmall,
                         color = colors.textSecondary
                     )
@@ -256,47 +275,227 @@ fun RulesScreen(
                 }
             }
 
-            state.filterLists.forEachIndexed { idx, list ->
+            if (state.filterLists.isEmpty()) {
+                Text(
+                    text = "No lists added yet. Pick from Suggested lists below or add a custom HTTPS URL.",
+                    style = NullgateTextStyles.Caption,
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(vertical = 14.dp)
+                )
+            } else {
+                state.filterLists.forEachIndexed { idx, list ->
+                    if (idx > 0) {
+                        CalmHairline()
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 64.dp)
+                                .toggleable(
+                                    value = list.enabled,
+                                    role = Role.Switch,
+                                    onValueChange = { onToggleFilterList(list.id) }
+                                )
+                                .padding(
+                                    top = 14.dp,
+                                    bottom = if (list.enabled) 14.dp else 4.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = list.name,
+                                    style = NullgateTextStyles.RowTitle,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = list.description,
+                                    style = NullgateTextStyles.Caption,
+                                    color = colors.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            CalmSwitch(
+                                checked = list.enabled,
+                                onCheckedChange = null
+                            )
+                        }
+
+                        if (!list.enabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Start
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .semantics { contentDescription = "Remove ${list.name}" }
+                                        .clickable(role = Role.Button) { onRemoveFilterList(list.id) }
+                                        .padding(end = 12.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = "Remove list",
+                                        style = NullgateTextStyles.ButtonSmall,
+                                        color = colors.coral
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Curated Suggested lists catalog (downloaded on-device only when added — zero pre-built lists)
+        item {
+            Spacer(modifier = Modifier.height(28.dp))
+            Text(
+                text = "Suggested lists",
+                style = NullgateTextStyles.SectionTitle,
+                color = colors.textSecondary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Downloaded on your phone via HTTPS — nothing pre-built in the app",
+                style = NullgateTextStyles.Caption,
+                color = colors.textMuted
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SuggestedCategoryPill(
+                    label = "All",
+                    isSelected = selectedCategory == null,
+                    onClick = { selectedCategory = null }
+                )
+                SuggestedListCategory.entries.forEach { category ->
+                    SuggestedCategoryPill(
+                        label = category.shortLabel,
+                        isSelected = selectedCategory == category,
+                        onClick = { selectedCategory = category }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            visibleSuggestions.forEachIndexed { idx, suggestion ->
                 if (idx > 0) {
                     CalmHairline()
                 }
+                val targetUrl = SuggestedFilterCatalog.normalizedUrl(suggestion.url)
+                val existing = state.filterLists.firstOrNull {
+                    it.id == suggestion.id || SuggestedFilterCatalog.normalizedUrl(it.url) == targetUrl
+                }
+                val isAddedAndActive = existing != null && existing.enabled
+                val isAddedButPaused = existing != null && !existing.enabled
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 64.dp)
-                        .toggleable(
-                            value = list.enabled,
-                            role = Role.Switch,
-                            onValueChange = { onToggleFilterList(list.id) }
-                        )
-                        .padding(vertical = 14.dp),
+                        .defaultMinSize(minHeight = 68.dp)
+                        .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = suggestion.name,
+                                style = NullgateTextStyles.RowTitle,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (suggestion.recommended && existing == null) {
+                                Text(
+                                    text = "Recommended",
+                                    style = NullgateTextStyles.Caption,
+                                    color = colors.emerald,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                         Text(
-                            text = list.name,
-                            style = NullgateTextStyles.RowTitle,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = list.description,
+                            text = suggestion.description,
                             style = NullgateTextStyles.Caption,
                             color = colors.textSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            text = "${suggestion.category.shortLabel} · ${suggestion.sizeHint}",
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
                     }
 
-                    CalmSwitch(
-                        checked = list.enabled,
-                        onCheckedChange = null
-                    )
+                    if (isAddedAndActive) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Text(
+                                text = "Added",
+                                style = NullgateTextStyles.ButtonSmall,
+                                color = colors.emerald,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        val actionLabel = if (isAddedButPaused) "Enable" else "Add"
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics {
+                                    contentDescription = "$actionLabel ${suggestion.name}"
+                                }
+                                .clickable(role = Role.Button) {
+                                    onAddSuggestedList(suggestion)
+                                },
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surfaceSubtle)
+                                    .border(1.dp, colors.divider, CircleShape)
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = actionLabel,
+                                    style = NullgateTextStyles.ButtonSmall,
+                                    color = colors.textPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -476,6 +675,37 @@ fun RulesScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SuggestedCategoryPill(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = NullgateTheme.colors
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .semantics { selected = isSelected }
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (isSelected) colors.textPrimary else colors.surfaceSubtle)
+                .padding(horizontal = 15.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = NullgateTextStyles.ButtonSmall,
+                color = if (isSelected) colors.canvas else colors.textSecondary,
+                maxLines = 1
+            )
         }
     }
 }

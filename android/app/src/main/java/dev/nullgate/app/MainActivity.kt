@@ -134,6 +134,12 @@ class MainActivity : ComponentActivity() {
                         },
                         onLookupDomainNative = { domain ->
                             lookupDomainAgainstNgdb(domain)
+                        },
+                        onSeedFilterLists = { db ->
+                            NullgateDatabase.seedAndMigrateDefaults(db.filterListDao(), applicationContext)
+                        },
+                        onFilterListRemoved = { listId ->
+                            FilterSyncWorker.deleteCachedListFile(applicationContext, listId)
                         }
                     ) as T
                 }

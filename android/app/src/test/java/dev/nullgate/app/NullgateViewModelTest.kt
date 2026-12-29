@@ -4,7 +4,10 @@ import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.InstalledAppRecord
 import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.SampleTelemetry
+import dev.nullgate.app.data.SuggestedFilterCatalog
+import dev.nullgate.app.data.SuggestedListCategory
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.state.ActivityFilter
@@ -418,5 +421,74 @@ class NullgateViewModelTest {
         assertEquals("1 app bypassed", vm.uiState.value.appExceptionsSummary())
         assertEquals(1, rebuilds)
         assertFalse(vm.uiState.value.isLoadingApps)
+    }
+
+    @Test
+    fun freshInstallDefaultsToSingleLightweightListAndCatalogIsValid() {
+        assertEquals(1, NullgateDatabase.DEFAULT_FILTER_LISTS.size)
+        val starter = NullgateDatabase.DEFAULT_FILTER_LISTS.single()
+        assertEquals(SuggestedFilterCatalog.OISD_BIG.id, starter.id)
+        assertEquals("OISD Big", starter.name)
+        assertTrue(starter.enabled)
+
+        // Every suggested catalog entry must have unique ID < CUSTOM_LIST_MIN_ID and valid HTTPS URL
+        val ids = SuggestedFilterCatalog.ALL.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(ids.all { it in 0 until SuggestedFilterCatalog.CUSTOM_LIST_MIN_ID })
+        assertTrue(SuggestedFilterCatalog.ALL.all { it.url.startsWith("https://") })
+        assertTrue(SuggestedFilterCatalog.byCategory(SuggestedListCategory.SECURITY).isNotEmpty())
+        assertTrue(SuggestedFilterCatalog.byCategory(SuggestedListCategory.TELEMETRY).isNotEmpty())
+        assertTrue(SuggestedFilterCatalog.byCategory(SuggestedListCategory.CONTENT).isNotEmpty())
+    }
+
+    @Test
+    fun suggestedCatalogAddRemovePresetsAndCustomDeduplication() {
+        val vm = NullgateViewModel(autoStartClock = false)
+
+        // Fresh state starts with only OISD Big
+        assertEquals(listOf(0), vm.uiState.value.filterLists.map { it.id })
+
+        // Add Security suggestion -> added & enabled
+        vm.addSuggestedFilterList(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM)
+        assertTrue(
+            vm.uiState.value.filterLists.any {
+                it.id == SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id && it.enabled
+            }
+        )
+
+        // Adding the same suggestion twice is a safe no-op (no duplicate rows)
+        val countAfterFirstAdd = vm.uiState.value.filterLists.size
+        vm.addSuggestedFilterList(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM)
+        assertEquals(countAfterFirstAdd, vm.uiState.value.filterLists.size)
+
+        // Add custom URL -> gets non-colliding ID >= 100 and deduplicates normalized URL
+        vm.addCustomFilterList("My List", "https://example.org/custom-hosts.txt")
+        val custom = vm.uiState.value.filterLists.first { it.isCustom }
+        assertTrue(custom.id >= SuggestedFilterCatalog.CUSTOM_LIST_MIN_ID)
+        val sizeWithCustom = vm.uiState.value.filterLists.size
+        vm.addCustomFilterList("Duplicate", "https://EXAMPLE.ORG/custom-hosts.txt/")
+        assertEquals(sizeWithCustom, vm.uiState.value.filterLists.size)
+
+        // Applying Standard preset auto-adds HaGeZi Multi Pro and keeps custom list untouched
+        vm.applyStarterProfile(RuleProfilePreset.BALANCED)
+        val enabledBuiltInIds = vm.uiState.value.filterLists
+            .filter { !it.isCustom && it.enabled }
+            .map { it.id }
+            .toSet()
+        assertEquals(RuleProfilePreset.BALANCED.listIds, enabledBuiltInIds)
+        assertTrue(vm.uiState.value.filterLists.first { it.isCustom }.enabled)
+
+        // Applying Strict preset auto-adds HaGeZi Ultimate + Threat Intel
+        vm.applyStarterProfile(RuleProfilePreset.STRICT)
+        val strictBuiltInIds = vm.uiState.value.filterLists
+            .filter { !it.isCustom && it.enabled }
+            .map { it.id }
+            .toSet()
+        assertEquals(RuleProfilePreset.STRICT.listIds, strictBuiltInIds)
+
+        // Removing every list leaves clean 0-list state with 0 estimated rules
+        vm.uiState.value.filterLists.map { it.id }.forEach { vm.removeFilterList(it) }
+        assertTrue(vm.uiState.value.filterLists.isEmpty())
+        assertEquals(0L, vm.uiState.value.dbRules)
     }
 }

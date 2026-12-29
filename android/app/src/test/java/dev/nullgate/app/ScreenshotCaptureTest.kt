@@ -8,7 +8,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.state.GateStatus
@@ -186,7 +188,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.LISTS,
-            assertionText = "420,330 domains active"
+            assertionText = "219,794 domains active"
         )
     }
 
@@ -280,5 +282,44 @@ class ScreenshotCaptureTest {
         composeRule.onNodeWithText("Background battery limit", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Blocked today", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("View today's summary", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun listsScreenSuggestedCatalog_filtersByCategoryAndAddsInOneTap() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                dbRules = 219_794L,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.LISTS
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Your lists").assertIsDisplayed()
+        composeRule.onNodeWithText("Suggested lists").assertIsDisplayed()
+
+        // Tap Security category chip and 1-tap Add HaGeZi Threat Intelligence
+        composeRule.onNodeWithText("Security").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("HaGeZi Threat Intelligence").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Add HaGeZi Threat Intelligence").performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(vm.uiState.value.filterLists.any { it.name == "HaGeZi Threat Intelligence" && it.enabled })
     }
 }

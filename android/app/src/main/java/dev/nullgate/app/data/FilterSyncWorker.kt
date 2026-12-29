@@ -53,7 +53,7 @@ class FilterSyncWorker(
         val filterDao = db.filterListDao()
         val ruleDao = db.customRuleDao()
 
-        NullgateDatabase.seedAndMigrateDefaults(filterDao)
+        NullgateDatabase.seedAndMigrateDefaults(filterDao, applicationContext)
 
         val listsDir = File(applicationContext.filesDir, "lists").apply { mkdirs() }
         val ngdbFile = File(applicationContext.filesDir, NGDB_FILENAME)
@@ -255,6 +255,15 @@ class FilterSyncWorker(
         const val KEY_COMPILED_RULES = "compiled_rules"
         const val KEY_COMPILED_BYTES = "compiled_bytes"
         const val KEY_COMPILE_MS = "compile_ms"
+
+        fun deleteCachedListFile(context: Context, listId: Int) {
+            runCatching {
+                val appContext = context.applicationContext ?: context
+                val listsDir = File(appContext.filesDir, "lists")
+                File(listsDir, "list_$listId.txt").delete()
+                File(listsDir, "list_$listId.txt.tmp").delete()
+            }
+        }
 
         fun writeDbMeta(context: Context, meta: DbCompileMeta) {
             runCatching {
