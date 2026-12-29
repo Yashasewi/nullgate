@@ -18,23 +18,27 @@ class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+        if (action != Intent.ACTION_BOOT_COMPLETED) {
             return
         }
 
         val pendingResult = goAsync()
+        val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val config = PreferencesStore(context.applicationContext).currentConfig()
+                val config = runCatching {
+                    PreferencesStore.readCrossProcessSnapshot(appContext)
+                        ?: PreferencesStore(appContext).currentConfig()
+                }.getOrNull() ?: return@launch
                 if (!config.startOnBoot) return@launch
-                if (VpnService.prepare(context.applicationContext) != null) return@launch
+                if (VpnService.prepare(appContext) != null) return@launch
 
-                val startIntent = Intent(context.applicationContext, NullgateVpnService::class.java)
+                val startIntent = Intent(appContext, NullgateVpnService::class.java)
                     .setAction(NullgateVpnService.ACTION_START)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.applicationContext.startForegroundService(startIntent)
+                    appContext.startForegroundService(startIntent)
                 } else {
-                    context.applicationContext.startService(startIntent)
+                    appContext.startService(startIntent)
                 }
             } finally {
                 pendingResult.finish()

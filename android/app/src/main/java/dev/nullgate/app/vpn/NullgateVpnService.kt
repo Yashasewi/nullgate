@@ -325,7 +325,10 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
         pauseResumeEpochMs = 0L
 
         val config = explicitConfig ?: resolveConfig(null)
-        startForegroundCompat(buildNotification(paused = false, resumeEpochMs = 0L, blockedToday = 0L))
+        val initialBlocked24h = runCatching {
+            database.queryLogDao().getCountsSince(System.currentTimeMillis() - 86_400_000L).blockedCount
+        }.getOrDefault(0L)
+        startForegroundCompat(buildNotification(paused = false, resumeEpochMs = 0L, blockedToday = initialBlocked24h))
 
         val plan = planSplitTunnel(config, packageName)
         val pfd = establishTunnel(plan)
@@ -672,13 +675,18 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             database.hourlyRollupDao().trimOlderThan(currentHourEpoch - 24L * 30L)
         }
 
+        val persistedBlocked24h = runCatching {
+            database.queryLogDao().getCountsSince(System.currentTimeMillis() - 86_400_000L).blockedCount
+        }.getOrDefault(0L)
+        val notificationBlockedToday = maxOf(snapshot.blockedQueries, persistedBlocked24h)
+
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.notify(
             NOTIFICATION_ID,
             buildNotification(
                 paused = isPaused.get(),
                 resumeEpochMs = pauseResumeEpochMs,
-                blockedToday = snapshot.blockedQueries
+                blockedToday = notificationBlockedToday
             )
         )
     }
@@ -736,12 +744,22 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
 
         if (paused) {
-            val resumePending = PendingIntent.getService(
-                this,
-                1,
-                Intent(this, NullgateVpnService::class.java).setAction(ACTION_RESUME),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val resumeIntent = Intent(this, NullgateVpnService::class.java).setAction(ACTION_RESUME)
+            val resumePending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                PendingIntent.getForegroundService(
+                    this,
+                    1,
+                    resumeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                PendingIntent.getService(
+                    this,
+                    1,
+                    resumeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
             builder.addAction(0, "Resume", resumePending)
         } else {
             val pausePending = PendingIntent.getService(

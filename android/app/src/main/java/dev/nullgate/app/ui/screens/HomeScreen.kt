@@ -1,6 +1,7 @@
 package dev.nullgate.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +36,8 @@ import dev.nullgate.app.ui.components.ForwardChevronIcon
 import dev.nullgate.app.ui.components.NoticeTone
 import dev.nullgate.app.ui.components.NullgateMark
 import dev.nullgate.app.ui.components.ShieldPowerDial
+import dev.nullgate.app.ui.components.WarningGlyphIcon
+import dev.nullgate.app.ui.theme.NullgateRadii
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
@@ -52,7 +56,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val hasTrustAlert = state.privateDnsConflict || state.upstreamDegraded || state.batteryRestricted
+    val hasCriticalAlert = state.privateDnsConflict || state.upstreamDegraded
 
     BoxWithConstraints(
         modifier = modifier
@@ -152,8 +156,8 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    if (hasTrustAlert) {
-                        // Secondary tonal button when a system trust alert holds primary CTA focus
+                    if (hasCriticalAlert) {
+                        // Secondary tonal button when a critical system trust alert holds primary CTA focus
                         CalmPillButton(
                             text = "Resume protection",
                             onClick = onResumeNow,
@@ -223,10 +227,10 @@ fun HomeScreen(
                     CalmPillButton(
                         text = "Turn on protection",
                         onClick = onSelectArmed,
-                        containerColor = if (hasTrustAlert) colors.surfaceSubtle else colors.violet,
-                        borderColor = if (hasTrustAlert) colors.divider else null,
-                        contentColor = if (hasTrustAlert) colors.textPrimary else colors.onViolet,
-                        height = if (hasTrustAlert) 48.dp else 52.dp,
+                        containerColor = if (hasCriticalAlert) colors.surfaceSubtle else colors.violet,
+                        borderColor = if (hasCriticalAlert) colors.divider else null,
+                        contentColor = if (hasCriticalAlert) colors.textPrimary else colors.onViolet,
+                        height = if (hasCriticalAlert) 48.dp else 52.dp,
                         horizontalPadding = 30.dp
                     )
                 }
@@ -234,7 +238,7 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.weight(0.75f))
 
-            if (hasTrustAlert) {
+            if (hasCriticalAlert) {
                 // Zero orphan hairline above bordered notice surface (no double-framing)
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -273,7 +277,7 @@ fun HomeScreen(
                             body = "Android may pause Nullgate in the background. Allow unrestricted battery use to stay protected.",
                             tone = NoticeTone.AMBER,
                             actionLabel = "Open battery settings",
-                            primaryAction = !state.privateDnsConflict && !state.upstreamDegraded,
+                            primaryAction = false,
                             onAction = onOpenBatterySettings
                         )
                     }
@@ -290,9 +294,16 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.height(24.dp))
             } else {
-                // Single 0.5dp horizontal hairline above the quiet two-number strip
-                CalmHairline()
-                Spacer(modifier = Modifier.height(24.dp))
+                if (state.batteryRestricted) {
+                    // Compact non-blocking battery reminder so live stats & Today's summary stay visible
+                    Spacer(modifier = Modifier.height(12.dp))
+                    CompactBatteryReminderRow(onClick = onOpenBatterySettings)
+                    Spacer(modifier = Modifier.height(18.dp))
+                } else {
+                    // Single 0.5dp horizontal hairline above the quiet two-number strip
+                    CalmHairline()
+                    Spacer(modifier = Modifier.height(24.dp))
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -363,6 +374,42 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun CompactBatteryReminderRow(onClick: () -> Unit) {
+    val colors = NullgateTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(NullgateRadii.NoticeShape)
+            .background(colors.amberSoft)
+            .border(1.dp, colors.amber.copy(alpha = 0.28f), NullgateRadii.NoticeShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        WarningGlyphIcon(tint = colors.amber)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Background battery limit",
+                style = NullgateTextStyles.ButtonSmall,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Allow unrestricted battery so Android won't pause Nullgate",
+                style = NullgateTextStyles.Caption,
+                color = colors.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        ForwardChevronIcon(tint = colors.amber)
     }
 }
 

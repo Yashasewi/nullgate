@@ -49,16 +49,51 @@ jobs:
         run: |
           chmod +x scripts/build-native.sh
           ./scripts/build-native.sh "arm64-v8a x86_64"
-      - name: Run unit/Compose tests and build R8 Release APK
+      - name: Prepare release signing keystore (if configured)
+        env:
+          NULLGATE_KEYSTORE_BASE64: ${{ secrets.NULLGATE_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "${NULLGATE_KEYSTORE_BASE64:-}" ]]; then
+            printf '%s' "$NULLGATE_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/nullgate-release.jks"
+            chmod 600 "${RUNNER_TEMP}/nullgate-release.jks"
+            echo "NULLGATE_KEYSTORE_PATH=${RUNNER_TEMP}/nullgate-release.jks" >> "$GITHUB_ENV"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            echo "ERROR: NULLGATE_KEYSTORE_BASE64 secret missing on main release build." >&2
+            exit 1
+          else
+            echo "No release keystore secret available (PR build); using debug signing fallback."
+          fi
+      - name: Run unit/Compose tests and build R8 Release APKs
         working-directory: android
+        env:
+          NULLGATE_KEYSTORE_PASSWORD: ${{ secrets.NULLGATE_KEYSTORE_PASSWORD }}
+          NULLGATE_KEY_ALIAS: ${{ secrets.NULLGATE_KEY_ALIAS }}
+          NULLGATE_KEY_PASSWORD: ${{ secrets.NULLGATE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest assembleRelease --no-daemon
-      - name: Upload Release APK
+      - name: Verify release APK signing certificate on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          for apk in android/app/build/outputs/apk/release/app-*-release.apk; do
+            echo "Verifying $apk"
+            CERT_OUT="$("$APKSIGNER" verify --print-certs "$apk")"
+            echo "$CERT_OUT"
+            if echo "$CERT_OUT" | grep -q "CN=Android Debug"; then
+              echo "ERROR: Release APK $apk is still debug-signed!" >&2
+              exit 1
+            fi
+          done
+      - name: Cleanup temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/nullgate-release.jks"
+      - name: Upload Release APKs
         uses: actions/upload-artifact@v4
         with:
-          name: nullgate-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: nullgate-release-apks
+          path: android/app/build/outputs/apk/release/app-*-release.apk
 
   auto-release:
     name: Auto-Release on Main
@@ -76,10 +111,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download verified Release APK
+      - name: Download verified Release APKs
         uses: actions/download-artifact@v4
         with:
-          name: nullgate-release-apk
+          name: nullgate-release-apks
           path: release-artifacts
       - name: Publish GitHub Release
         env:
@@ -107,21 +142,26 @@ jobs:
             TAG="${BASE_TAG}-r${GITHUB_RUN_NUMBER}"
           fi
 
-          APK_SRC="$(find release-artifacts -name '*.apk' -type f | head -n 1)"
-          if [[ -z "$APK_SRC" || ! -f "$APK_SRC" ]]; then
-            echo "ERROR: Downloaded APK not found under release-artifacts/" >&2
+          mkdir -p release-upload
+          for abi in arm64-v8a universal x86_64; do
+            SRC="$(find release-artifacts -name "app-${abi}-release.apk" -type f | head -n 1)"
+            if [[ -n "$SRC" && -f "$SRC" ]]; then
+              cp "$SRC" "release-upload/nullgate-${TAG}-${abi}.apk"
+            fi
+          done
+
+          if ! ls release-upload/*.apk >/dev/null 2>&1; then
+            echo "ERROR: No release APKs found under release-artifacts/" >&2
             ls -la release-artifacts >&2 || true
             exit 1
           fi
 
-          APK_NAME="nullgate-${TAG}-release.apk"
-          cp "$APK_SRC" "release-artifacts/${APK_NAME}"
-          (cd release-artifacts && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+          (cd release-upload && sha256sum nullgate-*.apk > SHA256SUMS.txt)
 
-          echo "Publishing release ${TAG} for commit $(git rev-parse --short HEAD)..."
+          echo "Publishing signed release ${TAG} for commit $(git rev-parse --short HEAD)..."
           gh release create "${TAG}" \
-            "release-artifacts/${APK_NAME}" \
-            "release-artifacts/SHA256SUMS.txt" \
+            release-upload/nullgate-*.apk \
+            release-upload/SHA256SUMS.txt \
             --target "${GITHUB_SHA}" \
             --title "Nullgate ${TAG}" \
             --generate-notes \

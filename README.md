@@ -42,9 +42,45 @@ Nullgate splits filtering and presentation into two strictly isolated processes:
 
 ---
 
-## Head-to-Head Benchmarks (vs DNSNet Rust)
+## Download & Verify
 
-Measured on the same machine (`x86_64` Linux) against the same **~468k–472k rule corpus** (`OISD Big` + `HaGeZi Ultimate` + `StevenBlack` + `2,500` allow overrides) and external C UDP mock responder. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `strace -c` syscall audits, security regression tests, and methodology caveats.
+Pre-built, R8-minified, signed Android APKs are published automatically on [GitHub Releases](https://github.com/Yashasewi/nullgate/releases/latest):
+
+- **`nullgate-*-arm64-v8a.apk`** *(Recommended for modern Android phones)* — smallest download, 16 KiB ELF-aligned for Android 15/16.
+- **`nullgate-*-universal.apk`** — supports both `arm64-v8a` and `x86_64`.
+- **`SHA256SUMS.txt`** — SHA-256 checksums for every published APK.
+
+**Official Release Signing Certificate (SHA-256):**
+```text
+3C:CD:33:27:C5:B9:F1:1B:9B:23:4D:4F:D3:D9:A7:E3:FA:12:48:79:99:66:A2:17:F0:BE:9C:9D:88:66:BE:74
+```
+
+---
+
+## Real-Device Benchmark — Physical Nothing Phone (2) (Android 16)
+
+Measured back-to-back on the same physical **Nothing Phone (2)** (Snapdragon 8+ Gen 1, 12 GB RAM, 120 Hz OLED, Android 16 API 36, live 5G NR) with **both apps running R8-minified Release APKs**. Nullgate ran **428,940** wildcard rules (`OISD Big` + `HaGeZi Ultimate`, compiled on-device in `200 ms`) over **encrypted Cloudflare DoH**, while DNSNet ran **351,821** rules over **unencrypted carrier UDP**. Full methodology, `dumpsys` logs, and 6/6 functional stress gauntlet results are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+| Metric (Physical Nothing Phone (2), Android 16) | Nullgate (`v0.3.0-alpha` R8) | DNSNet (`v1.3.17` Release) | Nullgate Edge |
+|---|---:|---:|---|
+| **Process Architecture** | **2-process isolated** (`UI` + `:vpn`) | Single-process (`1` PID locked) | **Full UI reclaim (`0 KB` UI RAM)** |
+| **Background VPN Total PSS** | **16.46 MiB** (`:vpn` headless) | 92.33 MiB | **5.61× less RAM (`-75.9 MiB`)** |
+| **VPN Native Heap PSS** | **3.59 MiB** (zero-copy `.ngdb` mmap) | 60.30 MiB (heap-resident) | **16.8× less Native Heap** |
+| **VPN Peak RSS (`VmHWM`)** | **108.5 MiB** (`+0 kB` post-burst) | 587.9 MiB | **5.42× lower peak RAM** |
+| **Background VPN Graphics RAM** | **0 KB** (zero Compose/Skia in `:vpn`) | 4,068 KB (`86` bitmaps) | **Zero UI bloat in VPN** |
+| **Combined UI Open + VPN Armed PSS** | **61.56 MiB** (`49.45` UI + `12.11` `:vpn`) | 104.29 MiB | **1.69× less RAM even with UI open** |
+| **100-Query Stress Burst CPU** | **120 ms** (`1.20 ms/query`, `19.73 s`) | 420 ms (`4.20 ms/query`, `26.22 s`) | **3.50× less CPU · 25% faster** |
+| **UI Frame Pacing (`120 Hz` scroll)** | **0.70% jank** (p50 `6 ms`, GPU `4.25 MB`) | 0.81% jank (p50 `8 ms`, GPU `54.45 MB`) | **Lower jank · 12.8× less GPU RAM** |
+| **Cold Start Latency (`am start -W`)** | **288 ms** COLD median | 312 ms median | **Faster launch** |
+| **Cached Allowed DNS (`dev_ms - rtt`)** | **36.5 ms** | 44.8 ms | **18.5% faster cached replies** |
+| **Cold Upstream Lookup (`dev_ms - rtt`)** | 175.5 ms (**Encrypted Cloudflare DoH**) | **119.0 ms** (Plaintext carrier UDP) | **DoH encryption vs plaintext UDP** |
+| **Ad Blocking Accuracy** | **100%** (`55/55` unique, `0` leaks) | **100%** (`55/55` unique, `0` leaks) | **100% parity (`+22%` more rules)** |
+
+---
+
+## Core Engine Benchmarks (Linux `x86_64` vs DNSNet Rust)
+
+Measured on the same machine (`x86_64` Linux) against the same **~468k–472k rule corpus** (`OISD Big` + `HaGeZi Ultimate` + `StevenBlack` + `2,500` allow overrides) and external C UDP mock responder. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full `strace -c` syscall audits and security regression tests.
 
 | Benchmark (468k–472k real rules) | DNSNet (Rust) | Nullgate (`.ngdb` mmap) | Improvement |
 |---|---:|---:|---|
@@ -107,12 +143,14 @@ cargo test --workspace
 ./scripts/build-native.sh "arm64-v8a x86_64"
 ```
 
-### 3. Run Android unit/Compose tests (28 tests) & build Debug APK
+### 3. Run Android unit/Compose tests (34 tests) & build R8 Release APKs
 ```bash
 cd android
-./gradlew testDebugUnitTest assembleDebug
-# Output: android/app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest assembleRelease
+# Outputs: android/app/build/outputs/apk/release/app-{arm64-v8a,x86_64,universal}-release.apk
 ```
+
+To sign release APKs with your own keystore locally, set `NULLGATE_KEYSTORE_PATH`, `NULLGATE_KEYSTORE_PASSWORD`, `NULLGATE_KEY_ALIAS`, and `NULLGATE_KEY_PASSWORD` before running `assembleRelease`.
 
 ---
 

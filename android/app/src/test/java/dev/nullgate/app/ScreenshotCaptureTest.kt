@@ -247,4 +247,38 @@ class ScreenshotCaptureTest {
             assertionText = "Show system apps"
         )
     }
+
+    @Test
+    fun homeBatteryRestricted_keepsLiveStatsAndSummaryVisible() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                batteryRestricted = true,
+                blockedQueries = 135L,
+                totalQueries = 290L,
+                cachedQueries = 0L,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.HOME
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Background battery limit", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Blocked today", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("View today's summary", substring = true).assertIsDisplayed()
+    }
 }
