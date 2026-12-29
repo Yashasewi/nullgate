@@ -13,16 +13,20 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,8 +37,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -44,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.BuildConfig
 import dev.nullgate.app.data.BlockMode
+import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.state.NullgateUiState
@@ -72,25 +79,25 @@ private val CuratedDnsProviders = listOf(
     SimpleDnsProvider(
         preset = UpstreamPreset.CLOUDFLARE_DOH,
         title = "Cloudflare",
-        subtitle = "Fastest everyday DNS",
+        subtitle = "Fastest everyday DNS · Encrypted (DoH)",
         matches = { it == UpstreamPreset.CLOUDFLARE_DOH || it == UpstreamPreset.CLOUDFLARE_DOT }
     ),
     SimpleDnsProvider(
         preset = UpstreamPreset.QUAD9_DOH,
         title = "Quad9",
-        subtitle = "Blocks known malware",
+        subtitle = "Blocks known malware · Encrypted (DoH)",
         matches = { it == UpstreamPreset.QUAD9_DOH || it == UpstreamPreset.QUAD9_DOT }
     ),
     SimpleDnsProvider(
         preset = UpstreamPreset.ADGUARD_DOH,
         title = "AdGuard",
-        subtitle = "Ad and tracker filtering DNS",
+        subtitle = "Ad and tracker filtering · Encrypted (DoH)",
         matches = { it == UpstreamPreset.ADGUARD_DOH }
     ),
     SimpleDnsProvider(
         preset = UpstreamPreset.CUSTOM,
         title = "Custom",
-        subtitle = "Your own encrypted server",
+        subtitle = "Your own encrypted server (DoH / DoT)",
         matches = { it == UpstreamPreset.CUSTOM }
     )
 )
@@ -144,8 +151,16 @@ fun SettingsScreen(
     var showImportForm by remember { mutableStateOf(false) }
     var importJsonInput by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(advancedExpanded) {
+        if (advancedExpanded) {
+            listState.animateScrollToItem(index = 4)
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas),
@@ -288,7 +303,7 @@ fun SettingsScreen(
             )
         }
 
-        // Section 3: Protection (Device cache toggle + collapsed App exceptions disclosure)
+        // Section 3: Protection (Device cache, Start on boot, App exceptions)
         item {
             Spacer(modifier = Modifier.height(28.dp))
             Text(
@@ -303,6 +318,15 @@ fun SettingsScreen(
                 subtitle = "Faster replies, less battery",
                 checked = config.cacheEnabled,
                 onCheckedChange = onToggleCacheEnabled
+            )
+
+            CalmHairline()
+
+            SettingsToggleRow(
+                title = "Start on boot",
+                subtitle = "Turn on protection automatically after restart",
+                checked = config.startOnBoot,
+                onCheckedChange = onToggleStartOnBoot
             )
 
             CalmHairline()
@@ -452,8 +476,11 @@ fun SettingsScreen(
                         )
                         Box(
                             modifier = Modifier
+                                .offset(x = 8.dp)
                                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clickable(role = Role.Button, onClick = onFlushCache),
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button, onClick = onFlushCache)
+                                .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.CenterEnd
                         ) {
                             Text(
@@ -491,15 +518,6 @@ fun SettingsScreen(
 
                     CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
 
-                    SettingsToggleRow(
-                        title = "Start on boot",
-                        subtitle = "Turn on protection automatically after restart",
-                        checked = config.startOnBoot,
-                        onCheckedChange = onToggleStartOnBoot
-                    )
-
-                    CalmHairline(modifier = Modifier.padding(vertical = 12.dp))
-
                     // Check a domain diagnostic tool (moved cleanly into Advanced)
                     Text(
                         text = "Check a domain",
@@ -515,7 +533,7 @@ fun SettingsScreen(
                         SettingsTextField(
                             value = state.domainTestInput,
                             onValueChange = onDomainTestInputChanged,
-                            placeholder = "ads.doubleclick.net",
+                            placeholder = "securepubads.g.doubleclick.net",
                             description = "Domain to check against filter lists",
                             imeAction = ImeAction.Search,
                             onDone = {
@@ -540,14 +558,25 @@ fun SettingsScreen(
                     }
                     state.domainTestResult?.let { result ->
                         Spacer(modifier = Modifier.height(8.dp))
+                        val resultText = when {
+                            result.blocked -> {
+                                val source = result.listName.trim().ifEmpty { "custom rule" }
+                                "Blocked by $source"
+                            }
+                            result.matched -> {
+                                val source = result.listName.trim().ifEmpty { "custom rule" }
+                                "Allowed by $source"
+                            }
+                            else -> "Allowed via ${state.config.activeProviderName()}"
+                        }
                         Text(
-                            text = if (result.blocked) {
-                                "Blocked by ${result.listName}"
-                            } else {
-                                "Allowed via ${state.config.activeProviderName()}"
-                            },
+                            text = resultText,
                             style = NullgateTextStyles.Caption,
-                            color = if (result.blocked) colors.coral else colors.emerald
+                            color = if (result.blocked) colors.coral else colors.emerald,
+                            modifier = Modifier.semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = resultText
+                            }
                         )
                     }
 
@@ -656,7 +685,7 @@ fun SettingsScreen(
 
                     CalmHairline(modifier = Modifier.padding(vertical = 16.dp))
 
-                    // Engine & dynamic App version readout (single authoritative place)
+                    // Honest Rule database, VPN service memory & App version readouts
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -664,12 +693,40 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Engine",
+                            text = "Rule database",
                             style = NullgateTextStyles.Caption,
                             color = colors.textSecondary
                         )
                         Text(
-                            text = "%.1f MB mmap engine".format(state.engineRssMb),
+                            text = if (state.dbRules > 0L) {
+                                "%s · %,d rules".format(
+                                    SampleTelemetry.formatBytes(state.dbMmapBytes),
+                                    state.dbRules
+                                )
+                            } else {
+                                "Not compiled yet"
+                            },
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textPrimary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "VPN service memory",
+                            style = NullgateTextStyles.Caption,
+                            color = colors.textSecondary
+                        )
+                        Text(
+                            text = if (state.engineRssMb > 0.0) {
+                                "%.1f MB".format(state.engineRssMb)
+                            } else {
+                                "Standby"
+                            },
                             style = NullgateTextStyles.CaptionTnum,
                             color = colors.textPrimary
                         )

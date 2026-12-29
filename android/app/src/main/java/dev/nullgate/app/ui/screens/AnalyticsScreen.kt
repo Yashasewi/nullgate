@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,22 +34,34 @@ import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.ui.components.BackChevronIcon
 import dev.nullgate.app.ui.components.CalmHairline
 import dev.nullgate.app.ui.components.TrafficSparklineChart
+import dev.nullgate.app.ui.components.middleEllipsizeDomain
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
 /**
  * Calm 1-Tap Detail View: Today's summary.
- * Plain-English hero stat consistent with Home, quiet 24h sparkline (Coral Blocked / Slate Allowed),
- * and hairline-divided top 5 blocked domains.
+ * Plain-English hero stat consistent with Home, quiet local-timezone 24h sparkline
+ * (Coral Blocked / Slate Allowed), and hairline-divided tappable top 5 blocked domains.
  */
 @Composable
 fun AnalyticsScreen(
     state: NullgateUiState,
     onBack: () -> Unit,
     onCopyRedactedSummary: () -> Unit,
+    onToggleDomainOverride: (domain: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
+    val summaryBreakdown = if (state.totalQueries > 0L) {
+        "%,d of %,d lookups blocked (%.1f%%) · %,d served from cache.".format(
+            state.blockedQueries,
+            state.totalQueries,
+            state.blockRatePct,
+            state.cachedQueries
+        )
+    } else {
+        "No DNS lookups recorded yet today."
+    }
 
     LazyColumn(
         modifier = modifier
@@ -87,9 +101,11 @@ fun AnalyticsScreen(
 
                 Box(
                     modifier = Modifier
+                        .offset(x = 8.dp)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(role = Role.Button, onClick = onCopyRedactedSummary)
-                        .padding(start = 8.dp),
+                        .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterEnd
                 ) {
                     Text(
@@ -101,33 +117,41 @@ fun AnalyticsScreen(
             }
         }
 
-        // Open hero stat matching Home (Blocked today in Coral + plain-English local summary)
+        // Open hero stat matching Home with full TalkBack / accessibility semantics
         item {
             Spacer(modifier = Modifier.height(24.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "%,d blocked today. %s".format(
+                            state.blockedQueries,
+                            summaryBreakdown
+                        )
+                    }
+            ) {
+                Text(
+                    text = "%,d".format(state.blockedQueries),
+                    style = NullgateTextStyles.HeroStat,
+                    color = colors.coral
+                )
 
-            Text(
-                text = "%,d".format(state.blockedQueries),
-                style = NullgateTextStyles.HeroStat,
-                color = colors.coral
-            )
+                Spacer(modifier = Modifier.height(6.dp))
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Blocked today",
+                    style = NullgateTextStyles.TopBarTitle,
+                    color = colors.textPrimary
+                )
 
-            Text(
-                text = "Blocked today",
-                style = NullgateTextStyles.TopBarTitle,
-                color = colors.textPrimary
-            )
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "%.0f%% of lookups were answered locally on your phone, saving battery.".format(
-                    state.localHandledPct
-                ),
-                style = NullgateTextStyles.Body,
-                color = colors.textSecondary
-            )
+                Text(
+                    text = summaryBreakdown,
+                    style = NullgateTextStyles.Body,
+                    color = colors.textSecondary
+                )
+            }
         }
 
         // Quiet 24-hour activity sparkline (Coral Blocked + Muted Slate Allowed)
@@ -139,7 +163,7 @@ fun AnalyticsScreen(
             TrafficSparklineChart(points = state.hourly24h)
         }
 
-        // Hairline-divided Top blocked domains (top 5, plain right-aligned count)
+        // Hairline-divided Top blocked domains (top 5, tappable quick-allow + full semantics)
         item {
             Spacer(modifier = Modifier.height(30.dp))
             CalmHairline()
@@ -153,37 +177,80 @@ fun AnalyticsScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            state.topBlockedDomains.take(5).forEachIndexed { idx, item ->
-                if (idx > 0) {
-                    CalmHairline()
-                }
-                val displayDomain = if (state.config.privacyBlur) {
-                    SampleTelemetry.redactDomain(item.domain)
-                } else {
-                    item.domain
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = displayDomain,
-                        style = NullgateTextStyles.RowTitle,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            if (state.topBlockedDomains.isEmpty()) {
+                Text(
+                    text = "Blocked domains will appear here as you browse.",
+                    style = NullgateTextStyles.Caption,
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                state.topBlockedDomains.take(5).forEachIndexed { idx, item ->
+                    if (idx > 0) {
+                        CalmHairline()
+                    }
+                    val rawDisplay = if (state.config.privacyBlur) {
+                        SampleTelemetry.redactDomain(item.domain)
+                    } else {
+                        item.domain
+                    }
+                    val displayDomain = middleEllipsizeDomain(rawDisplay)
+                    val isNowAllowed = state.activeCustomRuleFor(item.domain)?.action == "allow"
+                    val actionText = if (isNowAllowed) "Block" else "Allow"
+                    val actionColor = if (isNowAllowed) colors.coral else colors.emerald
+
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 16.dp)
-                    )
-                    Text(
-                        text = "%,d".format(item.hits),
-                        style = NullgateTextStyles.CaptionTnum.copy(fontSize = 14.5.sp),
-                        color = colors.textSecondary
-                    )
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
+                                .semantics(mergeDescendants = true) {},
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = displayDomain,
+                                style = NullgateTextStyles.RowTitle,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isNowAllowed) {
+                                    "%,d blocked · Now allowed".format(item.hits)
+                                } else {
+                                    "%,d blocked".format(item.hits)
+                                },
+                                style = NullgateTextStyles.CaptionTnum,
+                                color = if (isNowAllowed) colors.emerald else colors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 8.dp)
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .semantics { contentDescription = "$actionText $rawDisplay" }
+                                .clickable(role = Role.Button) { onToggleDomainOverride(item.domain) }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Text(
+                                text = actionText,
+                                style = NullgateTextStyles.ButtonSmall,
+                                color = actionColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }

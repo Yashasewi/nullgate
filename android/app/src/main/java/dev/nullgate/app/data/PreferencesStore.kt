@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -162,6 +163,7 @@ data class NullgateConfig(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val privacyBlur: Boolean = false,
     val firstRunBannerDismissed: Boolean = false,
+    val batteryBannerDismissedUntilMs: Long = 0L,
     val pauseDurationMinutes: Int = 15,
     val appFilterMode: AppFilterMode = AppFilterMode.PROTECT_ALL_EXCEPT,
     val bypassedPackages: Set<String> = emptySet(),
@@ -248,6 +250,7 @@ class PreferencesStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PRIVACY_BLUR = booleanPreferencesKey("privacy_blur")
         val FIRST_RUN_DISMISSED = booleanPreferencesKey("first_run_dismissed")
+        val BATTERY_BANNER_DISMISSED_UNTIL = longPreferencesKey("battery_banner_dismissed_until_ms")
         val PAUSE_DURATION_MIN = intPreferencesKey("pause_duration_min")
         val APP_FILTER_MODE = stringPreferencesKey("app_filter_mode")
         val BYPASSED_PACKAGES = stringSetPreferencesKey("bypassed_packages")
@@ -280,6 +283,7 @@ class PreferencesStore(private val context: Context) {
                 ?: ThemeMode.DARK,
             privacyBlur = prefs[Keys.PRIVACY_BLUR] ?: false,
             firstRunBannerDismissed = prefs[Keys.FIRST_RUN_DISMISSED] ?: false,
+            batteryBannerDismissedUntilMs = prefs[Keys.BATTERY_BANNER_DISMISSED_UNTIL] ?: 0L,
             pauseDurationMinutes = prefs[Keys.PAUSE_DURATION_MIN] ?: 15,
             appFilterMode = prefs[Keys.APP_FILTER_MODE]
                 ?.let { runCatching { AppFilterMode.valueOf(it) }.getOrNull() }
@@ -316,6 +320,7 @@ class PreferencesStore(private val context: Context) {
             prefs[Keys.THEME_MODE] = config.themeMode.name
             prefs[Keys.PRIVACY_BLUR] = config.privacyBlur
             prefs[Keys.FIRST_RUN_DISMISSED] = config.firstRunBannerDismissed
+            prefs[Keys.BATTERY_BANNER_DISMISSED_UNTIL] = config.batteryBannerDismissedUntilMs
             prefs[Keys.PAUSE_DURATION_MIN] = config.pauseDurationMinutes
             prefs[Keys.APP_FILTER_MODE] = config.appFilterMode.name
             prefs[Keys.BYPASSED_PACKAGES] = config.bypassedPackages

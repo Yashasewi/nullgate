@@ -154,7 +154,7 @@ fun AppsScreen(
                     BackChevronIcon(tint = colors.textPrimary)
                 }
                 Text(
-                    text = "Apps",
+                    text = "App exceptions",
                     style = NullgateTextStyles.TopBarTitle.copy(fontSize = 19.sp),
                     color = colors.textPrimary,
                     maxLines = 1,

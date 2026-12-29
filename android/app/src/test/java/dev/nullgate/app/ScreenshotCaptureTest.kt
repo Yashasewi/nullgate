@@ -142,7 +142,7 @@ class ScreenshotCaptureTest {
                 )
             ),
             destination = NullgateDestination.HOME,
-            assertionText = "Answered locally"
+            assertionText = "Of 16,310 lookups"
         )
     }
 
@@ -411,5 +411,45 @@ class ScreenshotCaptureTest {
         composeRule.waitForIdle()
 
         assertTrue(vm.uiState.value.filterLists.any { it.name == "HaGeZi Threat Intelligence" && it.enabled })
+        // Must no longer duplicate in Suggested lists once added to Your lists
+        composeRule.onNodeWithContentDescription("Add HaGeZi Threat Intelligence").assertDoesNotExist()
+    }
+
+    @Test
+    fun homeSettingUpState_neverClaimsProtectedWithZeroRules() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                dbRules = 0L,
+                customRules = emptyList(),
+                syncProgress = SyncProgressState(
+                    isSyncing = true,
+                    stage = SyncStage.DOWNLOADING,
+                    statusText = "Downloading OISD Big",
+                    progress = 0.4f
+                ),
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.HOME
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Setting up").assertIsDisplayed()
+        composeRule.onNodeWithText("Downloading OISD Big").assertIsDisplayed()
+        composeRule.onNodeWithText("Protected").assertDoesNotExist()
     }
 }

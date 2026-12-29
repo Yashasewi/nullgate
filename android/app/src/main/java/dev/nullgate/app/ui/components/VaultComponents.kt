@@ -139,7 +139,8 @@ fun <T> CalmSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
-    val activeFill = if (colors.isDark) colors.surfaceElevated else Color.White
+    val activeFill = if (colors.isDark) Color(0xFF2D2D3F) else Color.White
+    val activeBorder = if (colors.isDark) Color(0xFF42425C) else colors.divider
 
     Row(
         modifier = modifier
@@ -158,8 +159,12 @@ fun <T> CalmSegmentedControl(
                     .clip(RoundedCornerShape(9.dp))
                     .background(if (isSelected) activeFill else Color.Transparent)
                     .then(
-                        if (isSelected && !colors.isDark) {
-                            Modifier.border(0.5.dp, colors.divider, RoundedCornerShape(9.dp))
+                        if (isSelected) {
+                            Modifier.border(
+                                width = if (colors.isDark) 0.75.dp else 0.5.dp,
+                                color = activeBorder,
+                                shape = RoundedCornerShape(9.dp)
+                            )
                         } else {
                             Modifier
                         }

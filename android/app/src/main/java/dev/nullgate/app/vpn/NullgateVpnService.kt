@@ -728,9 +728,12 @@ class NullgateVpnService : VpnService(), VpnSocketProtector {
 
         if (snapshot.hourly24h.isNotEmpty()) {
             val currentHourEpoch = System.currentTimeMillis() / 3_600_000L
+            val currentUtcHour = ((currentHourEpoch % 24L) + 24L).toInt() % 24
             val rollups = snapshot.hourly24h.map { bucket ->
+                val utcHour = bucket.hour.coerceIn(0, 23)
+                val hoursAgo = (currentUtcHour - utcHour + 24) % 24
                 HourlyRollupEntity(
-                    hourEpoch = currentHourEpoch - (23 - bucket.hour.coerceIn(0, 23)),
+                    hourEpoch = currentHourEpoch - hoursAgo,
                     blockedCount = bucket.blocked,
                     cachedCount = bucket.cached,
                     allowedCount = bucket.allowed

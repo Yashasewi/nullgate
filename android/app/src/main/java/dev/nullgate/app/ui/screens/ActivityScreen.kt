@@ -22,7 +22,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,9 +68,10 @@ fun ActivityScreen(
 ) {
     val colors = NullgateTheme.colors
     val focusManager = LocalFocusManager.current
-    val filtered = remember(state.queries, state.activityFilter, state.activitySearch) {
-        state.filteredQueries
+    val grouped = remember(state.queries, state.customRules, state.activityFilter, state.activitySearch) {
+        state.groupedFilteredQueries
     }
+    var expandedItemId by remember { mutableStateOf<Long?>(null) }
     val providerName = state.config.activeProviderName()
 
     Column(
@@ -191,6 +195,7 @@ fun ActivityScreen(
                 Box(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(CircleShape)
                         .semantics { selected = isSelected }
                         .clickable(role = Role.Tab) { onFilterSelected(filter) },
                     contentAlignment = Alignment.Center
@@ -226,7 +231,7 @@ fun ActivityScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 104.dp)
             ) {
-                if (filtered.isEmpty()) {
+                if (grouped.isEmpty()) {
                     item {
                         Column(
                             modifier = Modifier
@@ -248,15 +253,20 @@ fun ActivityScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(filtered, key = { _, item -> item.id }) { index, item ->
+                    itemsIndexed(grouped, key = { _, g -> g.representative.id }) { index, group ->
                         if (index > 0) {
                             CalmHairline()
                         }
+                        val isExpanded = expandedItemId == group.representative.id
                         DomainActionRow(
-                            item = item,
+                            groupedItem = group,
                             providerName = providerName,
                             privacyBlur = state.config.privacyBlur,
-                            onToggleOverride = { onToggleDomainOverride(item) }
+                            expanded = isExpanded,
+                            onToggleExpand = {
+                                expandedItemId = if (isExpanded) null else group.representative.id
+                            },
+                            onToggleOverride = { onToggleDomainOverride(group.representative) }
                         )
                     }
                 }

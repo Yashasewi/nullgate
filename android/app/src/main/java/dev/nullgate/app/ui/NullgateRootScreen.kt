@@ -3,6 +3,7 @@ package dev.nullgate.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -30,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -116,6 +120,20 @@ fun NullgateRootScreen(
         }
     }
 
+    LaunchedEffect(state.pendingUndoRemovedList) {
+        val removed = state.pendingUndoRemovedList ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = "Removed ${removed.name}",
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Short
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            viewModel.undoRemoveFilterList()
+        } else {
+            viewModel.clearPendingUndoRemovedList()
+        }
+    }
+
     LaunchedEffect(state.transientMessage) {
         val msg = state.transientMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(
@@ -175,6 +193,9 @@ fun NullgateRootScreen(
                         onBack = { showSummary = false },
                         onCopyRedactedSummary = {
                             onCopyText("today's summary", viewModel.buildRedactedInsightsSummary())
+                        },
+                        onToggleDomainOverride = { domain ->
+                            viewModel.toggleDomainOverrideByName(domain, historicallyBlocked = true)
                         }
                     )
                 } else {
@@ -186,6 +207,8 @@ fun NullgateRootScreen(
                             onPauseDurationSelected = onPauseVpn,
                             onResumeNow = onResumeVpn,
                             onDismissFirstRun = { viewModel.dismissFirstRunBanner() },
+                            onDismissBatteryBanner = { viewModel.dismissBatteryBanner() },
+                            onRetrySync = { viewModel.triggerFilterSync() },
                             onOpenNetworkSettings = onOpenNetworkSettings,
                             onOpenBatterySettings = onOpenBatterySettings,
                             onSwitchFallbackUpstream = { viewModel.switchToFallbackUpstream() },
@@ -295,24 +318,43 @@ private fun NullgateBottomBar(
         ) {
             NullgateDestination.entries.forEach { dest ->
                 val isSelected = dest == selected
+                val interactionSource = remember { MutableInteractionSource() }
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics { this.selected = isSelected }
-                        .clickable(role = Role.Tab) { onSelect(dest) }
-                        .padding(vertical = 8.dp),
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Tab
+                        ) { onSelect(dest) }
+                        .padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    when (dest) {
-                        NullgateDestination.HOME -> HomeNavIcon(active = isSelected)
-                        NullgateDestination.ACTIVITY -> ActivityNavIcon(active = isSelected)
-                        NullgateDestination.LISTS -> ListsNavIcon(active = isSelected)
-                        NullgateDestination.SETTINGS -> SettingsNavIcon(active = isSelected)
+                    Box(
+                        modifier = Modifier
+                            .size(width = 56.dp, height = 30.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) {
+                                    if (colors.isDark) colors.surfaceElevated else colors.surfaceSubtle
+                                } else {
+                                    Color.Transparent
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (dest) {
+                            NullgateDestination.HOME -> HomeNavIcon(active = isSelected)
+                            NullgateDestination.ACTIVITY -> ActivityNavIcon(active = isSelected)
+                            NullgateDestination.LISTS -> ListsNavIcon(active = isSelected)
+                            NullgateDestination.SETTINGS -> SettingsNavIcon(active = isSelected)
+                        }
                     }
-                    Spacer(modifier = Modifier.height(5.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = dest.label,
                         style = NullgateTextStyles.NavLabel.copy(

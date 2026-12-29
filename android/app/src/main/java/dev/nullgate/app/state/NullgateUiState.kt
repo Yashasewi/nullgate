@@ -42,8 +42,23 @@ data class QueryItem(
     val outcome: QueryOutcome,
     val listName: String,
     val latencyUs: Long,
-    val timeLabel: String
+    val timeLabel: String,
+    val timestampMs: Long = 0L
 )
+
+data class GroupedQueryItem(
+    val representative: QueryItem,
+    val count: Int = 1,
+    val qtypes: List<String> = listOf(representative.qtype),
+    val activeOverrideAction: String? = null
+) {
+    val effectiveBlocked: Boolean
+        get() = when (activeOverrideAction) {
+            "allow" -> false
+            "deny" -> true
+            else -> representative.outcome == QueryOutcome.BLOCKED
+        }
+}
 
 data class HourlyTrafficPoint(
     val hour: Int,
@@ -98,7 +113,8 @@ data class SyncProgressState(
     val activeListId: Int? = null,
     val activeListName: String? = null,
     val pendingListIds: Set<Int> = emptySet(),
-    val isCompileOnly: Boolean = false
+    val isCompileOnly: Boolean = false,
+    val lastError: String? = null
 )
 
 data class NullgateUiState(
@@ -153,8 +169,14 @@ data class NullgateUiState(
     val domainTestInput: String = "",
     val domainTestResult: DomainLookupResultDto? = null,
     val pendingUndo: UndoOverrideAction? = null,
+    val pendingUndoRemovedList: FilterListEntity? = null,
     val transientMessage: String? = null
 ) {
+    val isBatteryBannerVisible: Boolean
+        get() = batteryRestricted && System.currentTimeMillis() >= config.batteryBannerDismissedUntilMs
+
+    val hasActiveRules: Boolean
+        get() = dbRules > 0L || customRules.isNotEmpty()
     val localHandledCount: Long
         get() = blockedQueries + cachedQueries
 
@@ -242,6 +264,19 @@ data class NullgateUiState(
             return "%02d:%02d".format(mins, secs)
         }
 
+    fun activeCustomRuleFor(domain: String): CustomRuleEntity? {
+        val normalized = domain.trim().lowercase()
+        if (normalized.isEmpty()) return null
+        return customRules.firstOrNull { rule ->
+            val rDom = rule.domain.trim().lowercase()
+            if (rule.wildcard) {
+                normalized == rDom || normalized.endsWith(".$rDom")
+            } else {
+                normalized == rDom
+            }
+        }
+    }
+
     val filteredQueries: List<QueryItem>
         get() {
             val q = activitySearch.trim().lowercase()
@@ -257,5 +292,43 @@ data class NullgateUiState(
                     item.listName.lowercase().contains(q)
                 matchesFilter && matchesSearch
             }
+        }
+
+    val groupedFilteredQueries: List<GroupedQueryItem>
+        get() {
+            val items = filteredQueries
+            if (items.isEmpty()) return emptyList()
+            val result = mutableListOf<GroupedQueryItem>()
+            var idx = 0
+            while (idx < items.size) {
+                val head = items[idx]
+                val qtypes = linkedSetOf(head.qtype)
+                var count = 1
+                var nextIdx = idx + 1
+                while (nextIdx < items.size) {
+                    val candidate = items[nextIdx]
+                    val sameDomain = candidate.domain.equals(head.domain, ignoreCase = true)
+                    val sameOutcome = candidate.outcome == head.outcome
+                    val sameList = candidate.listName.equals(head.listName, ignoreCase = true)
+                    val closeInTime = head.timestampMs == 0L || candidate.timestampMs == 0L ||
+                        kotlin.math.abs(head.timestampMs - candidate.timestampMs) <= 60_000L
+                    if (sameDomain && sameOutcome && sameList && closeInTime) {
+                        count++
+                        qtypes += candidate.qtype
+                        nextIdx++
+                    } else {
+                        break
+                    }
+                }
+                val overrideAction = activeCustomRuleFor(head.domain)?.action
+                result += GroupedQueryItem(
+                    representative = head,
+                    count = count,
+                    qtypes = qtypes.toList(),
+                    activeOverrideAction = overrideAction
+                )
+                idx = nextIdx
+            }
+            return result
         }
 }

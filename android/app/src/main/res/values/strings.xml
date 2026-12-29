@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nullgate</string>
-    <string name="vpn_service_label">Nullgate DNS Gate</string>
+    <string name="vpn_service_label">Nullgate</string>
     <string name="qs_tile_label">Nullgate</string>
-    <string name="notification_channel_name">DNS Gate Status</string>
+    <string name="notification_channel_name">Nullgate Protection</string>
     <string name="notification_channel_desc">Persistent low-priority status and 1-tap pause/resume control while Nullgate is filtering DNS locally.</string>
 </resources>

@@ -296,11 +296,15 @@ class MainActivity : ComponentActivity() {
                                 val wasActive = seenActiveWorkIds.remove(info.id)
                                 val rules = info.outputData.getInt(FilterSyncWorker.KEY_COMPILED_RULES, 0)
                                 val bytes = info.outputData.getLong(FilterSyncWorker.KEY_COMPILED_BYTES, 0L)
+                                val failures = info.outputData.getInt(FilterSyncWorker.KEY_DOWNLOAD_FAILURES, 0)
+                                val failedListName = info.outputData.getString(FilterSyncWorker.KEY_FAILED_LIST_NAME)
                                 viewModel.onWorkSyncStateChanged(
                                     isSyncing = false,
                                     succeeded = true,
                                     compiledRules = rules,
                                     compiledBytes = bytes,
+                                    downloadFailures = failures,
+                                    failedListName = failedListName,
                                     notifyCompletion = wasActive
                                 )
                             }

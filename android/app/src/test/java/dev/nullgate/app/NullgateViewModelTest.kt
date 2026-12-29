@@ -3,6 +3,7 @@ package dev.nullgate.app
 import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.BlockMode
 import dev.nullgate.app.data.FilterSyncMode
+import dev.nullgate.app.data.HourlyRollupEntity
 import dev.nullgate.app.data.InstalledAppRecord
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
@@ -15,14 +16,17 @@ import dev.nullgate.app.state.ActivityFilter
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
+import dev.nullgate.app.state.QueryItem
 import dev.nullgate.app.state.QueryOutcome
 import dev.nullgate.app.state.SyncStage
+import dev.nullgate.app.ui.components.middleEllipsizeDomain
 import dev.nullgate.app.ui.screens.parseCustomDnsEndpoint
 import dev.nullgate.app.vpn.AnalyticsSnapshotDto
 import dev.nullgate.app.vpn.CompileListEntryDto
 import dev.nullgate.app.vpn.CompileResultDto
 import dev.nullgate.app.vpn.CompileSpecDto
 import dev.nullgate.app.vpn.DomainLookupResultDto
+import dev.nullgate.app.vpn.HourlyBucketDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.PrivateDnsStatus
 import kotlinx.serialization.encodeToString
@@ -89,21 +93,29 @@ class NullgateViewModelTest {
         val blockedQuery = vm.uiState.value.queries.first { it.outcome == QueryOutcome.BLOCKED }
         val originalRuleCount = vm.uiState.value.customRules.size
 
-        // 1-tap Allow on a blocked domain
+        // 1-tap Allow on a blocked domain adds persistent custom rule without mutating history
         vm.toggleDomainOverride(blockedQuery)
 
-        val updatedQuery = vm.uiState.value.queries.first { it.id == blockedQuery.id }
-        assertEquals(QueryOutcome.ALLOWED, updatedQuery.outcome)
-        assertEquals("Custom Allow", updatedQuery.listName)
+        val historicalQuery = vm.uiState.value.queries.first { it.id == blockedQuery.id }
+        assertEquals(QueryOutcome.BLOCKED, historicalQuery.outcome)
+        assertEquals("allow", vm.uiState.value.activeCustomRuleFor(blockedQuery.domain)?.action)
+        val groupedAfterAllow = vm.uiState.value.groupedFilteredQueries.first {
+            it.representative.domain == blockedQuery.domain
+        }
+        assertEquals("allow", groupedAfterAllow.activeOverrideAction)
+        assertFalse(groupedAfterAllow.effectiveBlocked)
         assertEquals(originalRuleCount + 1, vm.uiState.value.customRules.size)
         assertNotNull(vm.uiState.value.pendingUndo)
 
         // Immediate Undo restores exact original state
         vm.undoLastOverride()
 
-        val restoredQuery = vm.uiState.value.queries.first { it.id == blockedQuery.id }
-        assertEquals(QueryOutcome.BLOCKED, restoredQuery.outcome)
-        assertEquals(blockedQuery.listName, restoredQuery.listName)
+        assertNull(vm.uiState.value.activeCustomRuleFor(blockedQuery.domain))
+        val groupedRestored = vm.uiState.value.groupedFilteredQueries.first {
+            it.representative.domain == blockedQuery.domain
+        }
+        assertNull(groupedRestored.activeOverrideAction)
+        assertTrue(groupedRestored.effectiveBlocked)
         assertEquals(originalRuleCount, vm.uiState.value.customRules.size)
         assertNull(vm.uiState.value.pendingUndo)
     }
@@ -552,5 +564,98 @@ class NullgateViewModelTest {
         vm.triggerFilterSync()
         assertEquals(listOf(FilterSyncMode.FULL_REFRESH), requestedModes)
         assertTrue(vm.uiState.value.syncProgress.isSyncing)
+    }
+
+    @Test
+    fun chronologicalHourly24h_mapsUtcClockBucketsToCurrentHourSlotNow() {
+        // 2026-04-06 15:48:00 UTC (21:18 IST) -> epochHour = 493_191, utcHour = 15
+        val epochHour = 493_191L
+        val nowMs = epochHour * 3_600_000L + 48L * 60_000L
+        val liveHourly = listOf(
+            HourlyBucketDto(hour = 15, blocked = 12, cached = 8, allowed = 5), // current UTC hour -> slot 23 (Now)
+            HourlyBucketDto(hour = 14, blocked = 4, cached = 6, allowed = 2)   // 1h ago -> slot 22
+        )
+        val persistedRollups = listOf(
+            HourlyRollupEntity(hourEpoch = epochHour - 23L, blockedCount = 3, cachedCount = 1, allowedCount = 2)
+        )
+
+        val points = NullgateViewModel.buildChronologicalHourly24h(liveHourly, persistedRollups, nowMs)
+        assertEquals(24, points.size)
+        assertEquals(12L, points[23].blocked)
+        assertEquals(8L, points[23].cached)
+        assertEquals(5L, points[23].allowed)
+        assertEquals(4L, points[22].blocked)
+        assertEquals(3L, points[0].blocked)
+        assertEquals(0L, points[15].total) // Must NOT stay stuck at UTC clock index 15
+    }
+
+    @Test
+    fun groupedFilteredQueries_collapsesBurstLookupsAndMiddleEllipsizesHostnames() {
+        val baseMs = 1_775_000_000_000L
+        val longHost = "f2d90c993c34e6f71be01a26c89d.safeframe.googlesyndication.com"
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                queries = listOf(
+                    QueryItem(3L, longHost, "HTTPS", QueryOutcome.BLOCKED, "OISD Big", 40L, "12:00:02", baseMs + 2_000L),
+                    QueryItem(2L, longHost, "AAAA", QueryOutcome.BLOCKED, "OISD Big", 38L, "12:00:01", baseMs + 1_000L),
+                    QueryItem(1L, longHost, "A", QueryOutcome.BLOCKED, "OISD Big", 42L, "12:00:00", baseMs)
+                ),
+                customRules = emptyList()
+            ),
+            autoStartClock = false
+        )
+
+        val grouped = vm.uiState.value.groupedFilteredQueries
+        assertEquals(1, grouped.size)
+        assertEquals(3, grouped.single().count)
+        assertEquals(listOf("HTTPS", "AAAA", "A"), grouped.single().qtypes)
+
+        val shortened = middleEllipsizeDomain(longHost, maxChars = 34)
+        assertTrue(shortened.length <= 34)
+        assertTrue(shortened.contains("…"))
+        assertTrue(shortened.endsWith("googlesyndication.com"))
+    }
+
+    @Test
+    fun removeFilterListUndoAndBatteryBannerSnooze() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(batteryRestricted = true),
+            autoStartClock = false
+        )
+        assertTrue(vm.uiState.value.isBatteryBannerVisible)
+        vm.dismissBatteryBanner()
+        assertFalse(vm.uiState.value.isBatteryBannerVisible)
+
+        val oisd = vm.uiState.value.filterLists.single()
+        vm.removeFilterList(oisd.id)
+        assertTrue(vm.uiState.value.filterLists.isEmpty())
+        assertEquals(oisd.id, vm.uiState.value.pendingUndoRemovedList?.id)
+
+        vm.undoRemoveFilterList()
+        assertEquals(listOf(oisd.id), vm.uiState.value.filterLists.map { it.id })
+        assertNull(vm.uiState.value.pendingUndoRemovedList)
+    }
+
+    @Test
+    fun partialDownloadFailureAndCustomRuleLookupLabelAreHonest() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.onWorkSyncStateChanged(
+            isSyncing = false,
+            succeeded = true,
+            compiledRules = 0,
+            downloadFailures = 1,
+            failedListName = "OISD Big",
+            notifyCompletion = true
+        )
+        assertEquals("Couldn't download OISD Big", vm.uiState.value.syncProgress.lastError)
+        assertTrue(vm.uiState.value.transientMessage!!.contains("Couldn't download OISD Big"))
+
+        vm.addCustomRule("ads.custom.test", action = "deny", wildcard = false)
+        vm.setDomainTestInput("ads.custom.test")
+        vm.testDomainLookup()
+        val res = vm.uiState.value.domainTestResult
+        assertNotNull(res)
+        assertTrue(res!!.blocked)
+        assertEquals("custom rule", res.listName)
     }
 }

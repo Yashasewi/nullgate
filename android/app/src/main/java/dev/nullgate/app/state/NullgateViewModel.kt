@@ -8,6 +8,7 @@ import dev.nullgate.app.data.CustomRuleEntity
 import dev.nullgate.app.data.DbCompileMeta
 import dev.nullgate.app.data.FilterListEntity
 import dev.nullgate.app.data.FilterSyncMode
+import dev.nullgate.app.data.HourlyRollupEntity
 import dev.nullgate.app.data.InstalledAppsSource
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
@@ -19,6 +20,7 @@ import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.data.UpstreamPreset
 import dev.nullgate.app.vpn.AnalyticsSnapshotDto
 import dev.nullgate.app.vpn.DomainLookupResultDto
+import dev.nullgate.app.vpn.HourlyBucketDto
 import dev.nullgate.app.vpn.NativeBridge
 import dev.nullgate.app.vpn.PrivateDnsStatus
 import kotlinx.coroutines.CancellationException
@@ -178,13 +180,14 @@ class NullgateViewModel(
                     outcome = outcome,
                     listName = row.listName.ifBlank {
                         when (outcome) {
-                            QueryOutcome.BLOCKED -> "Filter list"
+                            QueryOutcome.BLOCKED -> if (row.listId < 0) "Custom rule" else "Filter list"
                             QueryOutcome.CACHED -> "Cache"
                             QueryOutcome.ALLOWED -> "Upstream"
                         }
                     },
                     latencyUs = row.latencyUs,
-                    timeLabel = timeFmt.format(Date(row.timestampMs))
+                    timeLabel = timeFmt.format(Date(row.timestampMs)),
+                    timestampMs = row.timestampMs
                 )
             }
 
@@ -213,18 +216,10 @@ class NullgateViewModel(
                 ?: 0L
             val rssMb = liveStats?.processRssKib?.takeIf { it > 0L }?.let { it / 1024.0 } ?: 0.0
 
-            val hourlyPoints = if (liveStats != null && liveStats.hourly24h.isNotEmpty()) {
-                liveStats.hourly24h.map {
-                    HourlyTrafficPoint(it.hour, it.blocked, it.cached, it.allowed)
-                }
-            } else if (rollups.isNotEmpty()) {
-                val sorted = rollups.sortedBy { it.hourEpoch }
-                sorted.mapIndexed { idx, r ->
-                    HourlyTrafficPoint(idx, r.blockedCount, r.cachedCount, r.allowedCount)
-                }
-            } else {
-                List(24) { HourlyTrafficPoint(it, 0L, 0L, 0L) }
-            }
+            val hourlyPoints = buildChronologicalHourly24h(
+                liveHourly = liveStats?.hourly24h.orEmpty(),
+                rollups = rollups
+            )
 
             val totalListHits = liveStats?.listHits?.sumOf { it.hits }?.coerceAtLeast(1L) ?: 1L
             val attribution = liveStats?.listHits?.map { hit ->
@@ -281,6 +276,8 @@ class NullgateViewModel(
         completedLists: Int = 0,
         totalLists: Int = 0,
         isCompileOnly: Boolean = false,
+        downloadFailures: Int = 0,
+        failedListName: String? = null,
         notifyCompletion: Boolean = true
     ) {
         if (isSyncing) {
@@ -381,17 +378,27 @@ class NullgateViewModel(
             if (showToast) {
                 lastSyncedToastAtMs = now
             }
-            val msg = if (compiledRules > 0) {
-                "Updated %,d domains".format(compiledRules)
+            val hasDownloadFailure = downloadFailures > 0
+            val errorText = if (hasDownloadFailure) {
+                if (!failedListName.isNullOrBlank()) {
+                    "Couldn't download $failedListName"
+                } else {
+                    "Some lists couldn't download"
+                }
             } else {
-                "Filter lists updated (0 active)"
+                null
+            }
+            val msg = when {
+                hasDownloadFailure -> "$errorText — tap refresh to retry"
+                compiledRules > 0 -> "Updated %,d domains".format(compiledRules)
+                else -> "Filter lists updated (0 active)"
             }
             _uiState.update {
                 it.copy(
-                    syncProgress = SyncProgressState(isSyncing = false),
+                    syncProgress = SyncProgressState(isSyncing = false, lastError = errorText),
                     dbRules = compiledRules.toLong(),
                     dbMmapBytes = if (compiledBytes > 0L) compiledBytes else it.dbMmapBytes,
-                    lastSyncLabel = if (notifyCompletion) "Updated just now" else it.lastSyncLabel,
+                    lastSyncLabel = if (notifyCompletion && !hasDownloadFailure) "Updated just now" else it.lastSyncLabel,
                     transientMessage = if (showToast) msg else it.transientMessage
                 )
             }
@@ -399,7 +406,10 @@ class NullgateViewModel(
         } else if (failed) {
             _uiState.update {
                 it.copy(
-                    syncProgress = SyncProgressState(isSyncing = false),
+                    syncProgress = SyncProgressState(
+                        isSyncing = false,
+                        lastError = "Couldn't download filter lists"
+                    ),
                     transientMessage = if (notifyCompletion) {
                         "Filter list update failed — check connection"
                     } else {
@@ -409,7 +419,7 @@ class NullgateViewModel(
             }
         } else {
             _uiState.update {
-                it.copy(syncProgress = SyncProgressState(isSyncing = false))
+                it.copy(syncProgress = SyncProgressState(isSyncing = false, lastError = it.syncProgress.lastError))
             }
         }
     }
@@ -602,6 +612,11 @@ class NullgateViewModel(
         updateConfig { it.copy(firstRunBannerDismissed = true) }
     }
 
+    fun dismissBatteryBanner() {
+        val snoozeUntilMs = System.currentTimeMillis() + 7L * 86_400_000L
+        updateConfig { it.copy(batteryBannerDismissedUntilMs = snoozeUntilMs) }
+    }
+
     fun updateSystemTrustStatus(
         privateDns: PrivateDnsStatus,
         batteryRestricted: Boolean
@@ -658,45 +673,53 @@ class NullgateViewModel(
 
     /**
      * Amplitude 13x Placement Rule: 1-tap Allow/Block right inside Activity log
-     * with immediate 1-tap Undo recovery.
+     * with immediate 1-tap Undo recovery. Overrides are driven directly by [customRules]
+     * so historical log rows stay stable across live Room refreshes instead of vanishing
+     * and snapping back.
      */
     fun toggleDomainOverride(item: QueryItem) {
         val current = _uiState.value
-        val newAction = if (item.outcome == QueryOutcome.BLOCKED) "allow" else "deny"
-        val newOutcome = if (newAction == "allow") QueryOutcome.ALLOWED else QueryOutcome.BLOCKED
-        val newListName = if (newAction == "allow") "Custom Allow" else "Custom Block"
-        val existingRule = current.customRules.firstOrNull {
+        val existingExact = current.customRules.firstOrNull {
             it.domain.equals(item.domain, ignoreCase = true)
         }
+        val activeRule = existingExact ?: current.activeCustomRuleFor(item.domain)
+        val currentlyBlocked = when (activeRule?.action) {
+            "allow" -> false
+            "deny" -> true
+            else -> item.outcome == QueryOutcome.BLOCKED
+        }
+        val newAction = if (currentlyBlocked) "allow" else "deny"
 
-        val nextRule = CustomRuleEntity(
-            id = existingRule?.id ?: (System.currentTimeMillis() and 0x7FFFFFFF),
-            domain = item.domain,
-            action = newAction,
-            wildcard = false,
-            note = "1-tap Activity override"
-        )
+        // If tapping reverses an existing exact override back to the row's original outcome,
+        // simply remove the custom override rather than piling up redundant rules.
+        val restoresOriginalOutcome = existingExact != null && (
+            (existingExact.action == "allow" && item.outcome == QueryOutcome.BLOCKED) ||
+                (existingExact.action == "deny" && item.outcome != QueryOutcome.BLOCKED)
+            )
+
+        val nextRule: CustomRuleEntity? = if (restoresOriginalOutcome) {
+            null
+        } else {
+            CustomRuleEntity(
+                id = existingExact?.id ?: (System.currentTimeMillis() and 0x7FFFFFFF),
+                domain = item.domain,
+                action = newAction,
+                wildcard = false,
+                note = "1-tap Activity override"
+            )
+        }
 
         val updatedRules = current.customRules
             .filterNot { it.domain.equals(item.domain, ignoreCase = true) }
-            .let { listOf(nextRule) + it }
-
-        val updatedQueries = current.queries.map { q ->
-            if (q.domain.equals(item.domain, ignoreCase = true)) {
-                q.copy(outcome = newOutcome, listName = newListName)
-            } else {
-                q
-            }
-        }
+            .let { remaining -> if (nextRule != null) listOf(nextRule) + remaining else remaining }
 
         _uiState.update {
             it.copy(
                 customRules = updatedRules,
-                queries = updatedQueries,
                 pendingUndo = UndoOverrideAction(
                     domain = item.domain,
                     newAction = newAction,
-                    previousRule = existingRule,
+                    previousRule = existingExact,
                     previousOutcome = item.outcome,
                     previousListName = item.listName
                 )
@@ -704,10 +727,29 @@ class NullgateViewModel(
         }
         database?.let { db ->
             viewModelScope.launch(Dispatchers.IO) {
-                runCatching { db.customRuleDao().upsert(nextRule) }
+                runCatching {
+                    if (nextRule != null) {
+                        db.customRuleDao().upsert(nextRule)
+                    } else {
+                        db.customRuleDao().deleteByDomain(item.domain)
+                    }
+                }
                 scheduleRuleRecompile(FilterSyncMode.COMPILE_ONLY)
             }
         }
+    }
+
+    fun toggleDomainOverrideByName(domain: String, historicallyBlocked: Boolean) {
+        val synthetic = QueryItem(
+            id = 0L,
+            domain = domain,
+            qtype = "A",
+            outcome = if (historicallyBlocked) QueryOutcome.BLOCKED else QueryOutcome.ALLOWED,
+            listName = if (historicallyBlocked) "Filter list" else "Upstream",
+            latencyUs = 0L,
+            timeLabel = ""
+        )
+        toggleDomainOverride(synthetic)
     }
 
     fun undoLastOverride() {
@@ -720,18 +762,9 @@ class NullgateViewModel(
                 if (undo.previousRule != null) listOf(undo.previousRule) + remaining else remaining
             }
 
-        val restoredQueries = current.queries.map { q ->
-            if (q.domain.equals(undo.domain, ignoreCase = true)) {
-                q.copy(outcome = undo.previousOutcome, listName = undo.previousListName)
-            } else {
-                q
-            }
-        }
-
         _uiState.update {
             it.copy(
                 customRules = restoredRules,
-                queries = restoredQueries,
                 pendingUndo = null,
                 transientMessage = "Restored ${undo.domain}"
             )
@@ -938,9 +971,11 @@ class NullgateViewModel(
 
     fun removeFilterList(id: Int) {
         var removedList: FilterListEntity? = null
+        var previousPendingRemoved: FilterListEntity? = null
         _uiState.update { state ->
             val target = state.filterLists.firstOrNull { it.id == id } ?: return@update state
             removedList = target
+            previousPendingRemoved = state.pendingUndoRemovedList
             val updated = state.filterLists.filterNot { it.id == id }
             val totalRules = estimateLocalRuleCount(updated)
             val nextSync = if (onSyncRequested != null) {
@@ -961,15 +996,55 @@ class NullgateViewModel(
                 dbRules = if (database == null) totalRules else state.dbRules,
                 dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
                 syncProgress = nextSync,
-                transientMessage = "Removed ${target.name}"
+                pendingUndoRemovedList = target
             )
         }
         val removed = removedList ?: return
         if (database != null) {
             viewModelScope.launch(Dispatchers.IO) {
+                previousPendingRemoved?.let { old ->
+                    runCatching { onFilterListRemoved?.invoke(old.id) }
+                }
                 runCatching { database.filterListDao().deleteById(removed.id) }
-                runCatching { onFilterListRemoved?.invoke(removed.id) }
                 scheduleRuleRecompile(FilterSyncMode.COMPILE_ONLY)
+            }
+        }
+    }
+
+    fun undoRemoveFilterList() {
+        val removed = _uiState.value.pendingUndoRemovedList ?: return
+        _uiState.update { state ->
+            val alreadyPresent = state.filterLists.any { it.id == removed.id }
+            val updated = if (alreadyPresent) state.filterLists else state.filterLists + removed
+            val totalRules = estimateLocalRuleCount(updated)
+            state.copy(
+                filterLists = updated,
+                dbRules = if (database == null) totalRules else state.dbRules,
+                dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
+                pendingUndoRemovedList = null,
+                transientMessage = "Restored ${removed.name}"
+            )
+        }
+        if (database != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { database.filterListDao().upsert(removed) }
+                scheduleRuleRecompile(
+                    if (removed.enabled && removed.lastSyncedMs == 0L) {
+                        FilterSyncMode.DOWNLOAD_MISSING
+                    } else {
+                        FilterSyncMode.COMPILE_ONLY
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearPendingUndoRemovedList() {
+        val removed = _uiState.value.pendingUndoRemovedList ?: return
+        _uiState.update { it.copy(pendingUndoRemovedList = null) }
+        if (database != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { onFilterListRemoved?.invoke(removed.id) }
             }
         }
     }
@@ -1285,20 +1360,51 @@ class NullgateViewModel(
     }
 
     fun testDomainLookup(handle: Long = 0L) {
-        val domain = _uiState.value.domainTestInput.replace(Regex("\\s+"), "")
+        val domain = _uiState.value.domainTestInput.replace(Regex("\\s+"), "").lowercase()
         if (domain.isEmpty()) return
+        val inMemoryCustom = _uiState.value.activeCustomRuleFor(domain)
         val nativeLookup = onLookupDomainNative
         if (nativeLookup != null) {
             viewModelScope.launch(Dispatchers.IO) {
                 val parsed = runCatching { nativeLookup(domain) }.getOrNull()
-                _uiState.update { it.copy(domainTestResult = parsed) }
+                val effective = when {
+                    inMemoryCustom != null -> DomainLookupResultDto(
+                        blocked = inMemoryCustom.action == "deny",
+                        matched = true,
+                        wildcard = inMemoryCustom.wildcard,
+                        listId = -1,
+                        listName = "custom rule"
+                    )
+                    parsed != null && parsed.blocked && parsed.listName.isBlank() ->
+                        parsed.copy(listName = "custom rule")
+                    parsed != null && !parsed.blocked && parsed.matched && parsed.listName.isBlank() ->
+                        parsed.copy(listName = "custom rule")
+                    else -> parsed
+                }
+                _uiState.update { it.copy(domainTestResult = effective) }
+            }
+            return
+        }
+        if (inMemoryCustom != null) {
+            _uiState.update {
+                it.copy(
+                    domainTestResult = DomainLookupResultDto(
+                        blocked = inMemoryCustom.action == "deny",
+                        matched = true,
+                        wildcard = inMemoryCustom.wildcard,
+                        listId = -1,
+                        listName = "custom rule"
+                    )
+                )
             }
             return
         }
         val raw = NativeBridge.lookupDomain(handle, domain)
         val parsed = runCatching {
             NativeBridge.json.decodeFromString<DomainLookupResultDto>(raw)
-        }.getOrNull()
+        }.getOrNull()?.let { res ->
+            if (res.matched && res.listName.isBlank()) res.copy(listName = "custom rule") else res
+        }
         _uiState.update { it.copy(domainTestResult = parsed) }
     }
 
@@ -1457,5 +1563,55 @@ class NullgateViewModel(
         hasLocalConfigEdit.set(true)
         if (preferencesStore == null) return
         persistChannel.trySend(config)
+    }
+
+    companion object {
+        /**
+         * Converts Rust's UTC-clock-indexed 24-hour ring (`bucket.hour = epoch_hour % 24`)
+         * and persisted Room [HourlyRollupEntity] rows into chronological order:
+         * slot `0` = 23 hours ago ... slot `23` = current hour (`Now`), independent of timezone.
+         */
+        internal fun buildChronologicalHourly24h(
+            liveHourly: List<HourlyBucketDto>,
+            rollups: List<HourlyRollupEntity>,
+            nowMs: Long = System.currentTimeMillis()
+        ): List<HourlyTrafficPoint> {
+            val currentEpochHour = nowMs / 3_600_000L
+            val oldestEpochHour = currentEpochHour - 23L
+            val currentUtcHour = ((currentEpochHour % 24L) + 24L).toInt() % 24
+
+            val merged = mutableMapOf<Long, Triple<Long, Long, Long>>()
+            for (r in rollups) {
+                if (r.hourEpoch in oldestEpochHour..currentEpochHour) {
+                    merged[r.hourEpoch] = Triple(r.blockedCount, r.cachedCount, r.allowedCount)
+                }
+            }
+            for (b in liveHourly) {
+                val utcHour = b.hour.coerceIn(0, 23)
+                val hoursAgo = (currentUtcHour - utcHour + 24) % 24
+                val epochHour = currentEpochHour - hoursAgo
+                val prev = merged[epochHour]
+                merged[epochHour] = if (prev == null) {
+                    Triple(b.blocked, b.cached, b.allowed)
+                } else {
+                    Triple(
+                        maxOf(prev.first, b.blocked),
+                        maxOf(prev.second, b.cached),
+                        maxOf(prev.third, b.allowed)
+                    )
+                }
+            }
+
+            return List(24) { slot ->
+                val epochHour = oldestEpochHour + slot
+                val counts = merged[epochHour]
+                HourlyTrafficPoint(
+                    hour = slot,
+                    blocked = counts?.first ?: 0L,
+                    cached = counts?.second ?: 0L,
+                    allowed = counts?.third ?: 0L
+                )
+            }
+        }
     }
 }

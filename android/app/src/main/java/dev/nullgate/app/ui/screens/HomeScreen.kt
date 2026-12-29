@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,7 @@ import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.ui.components.CalmHairline
 import dev.nullgate.app.ui.components.CalmNoticeSurface
 import dev.nullgate.app.ui.components.CalmPillButton
+import dev.nullgate.app.ui.components.CalmProgressBar
 import dev.nullgate.app.ui.components.ForwardChevronIcon
 import dev.nullgate.app.ui.components.NoticeTone
 import dev.nullgate.app.ui.components.NullgateMark
@@ -49,6 +53,8 @@ fun HomeScreen(
     onPauseDurationSelected: (Int) -> Unit,
     onResumeNow: () -> Unit,
     onDismissFirstRun: () -> Unit,
+    onDismissBatteryBanner: () -> Unit = {},
+    onRetrySync: () -> Unit = {},
     onOpenNetworkSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onSwitchFallbackUpstream: () -> Unit,
@@ -57,6 +63,10 @@ fun HomeScreen(
 ) {
     val colors = NullgateTheme.colors
     val hasCriticalAlert = state.privateDnsConflict || state.upstreamDegraded
+    val showBatteryBanner = state.isBatteryBannerVisible
+    val hasEnabledLists = state.filterLists.any { it.enabled }
+    val listsPreparing = state.gateStatus == GateStatus.ARMED && !state.hasActiveRules && state.syncProgress.isSyncing
+    val listsMissing = state.gateStatus == GateStatus.ARMED && !state.hasActiveRules && !state.syncProgress.isSyncing
 
     BoxWithConstraints(
         modifier = modifier
@@ -87,7 +97,7 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.weight(1.0f))
+            Spacer(modifier = Modifier.weight(0.75f))
 
             // Vast Centered Atmospheric Hero (ONE focal point, NO cards)
             ShieldPowerDial(
@@ -107,32 +117,111 @@ fun HomeScreen(
 
             when (state.gateStatus) {
                 GateStatus.ARMED -> {
-                    Text(
-                        text = "Protected",
-                        style = NullgateTextStyles.DisplayStatus,
-                        color = colors.emerald,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Blocking ads and trackers",
-                        style = NullgateTextStyles.Body,
-                        color = colors.textSecondary,
-                        textAlign = TextAlign.Center
-                    )
+                    when {
+                        listsPreparing -> {
+                            Text(
+                                text = "Setting up",
+                                style = NullgateTextStyles.DisplayStatus,
+                                color = colors.amber,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = state.syncProgress.statusText.ifBlank { "Downloading filter lists…" },
+                                style = NullgateTextStyles.Body,
+                                color = colors.textSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            CalmProgressBar(
+                                progress = state.syncProgress.progress,
+                                height = 2.5.dp,
+                                color = colors.emerald,
+                                trackColor = colors.divider,
+                                modifier = Modifier.fillMaxWidth(0.56f)
+                            )
+                            Spacer(modifier = Modifier.height(20.dp))
+                            QuietHomeTextAction(
+                                text = "Turn off",
+                                onClick = onSelectOff
+                            )
+                        }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                        listsMissing -> {
+                            Text(
+                                text = if (hasEnabledLists) "Lists not ready" else "No lists active",
+                                style = NullgateTextStyles.DisplayStatus,
+                                color = colors.amber,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = state.syncProgress.lastError
+                                    ?: if (hasEnabledLists) {
+                                        "Filter lists haven't downloaded yet"
+                                    } else {
+                                        "Enable a filter list in Lists to start blocking"
+                                    },
+                                style = NullgateTextStyles.Body,
+                                color = colors.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(22.dp))
+                            if (hasEnabledLists) {
+                                CalmPillButton(
+                                    text = "Download lists",
+                                    onClick = onRetrySync,
+                                    containerColor = colors.violet,
+                                    contentColor = colors.onViolet,
+                                    height = 48.dp,
+                                    horizontalPadding = 26.dp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            QuietHomeTextAction(
+                                text = "Turn off",
+                                onClick = onSelectOff
+                            )
+                        }
 
-                    // Honest 1-tap immediate 15-minute pause
-                    CalmPillButton(
-                        text = "Pause for 15 min",
-                        onClick = { onPauseDurationSelected(15) },
-                        containerColor = colors.surfaceSubtle,
-                        borderColor = colors.divider,
-                        contentColor = colors.textPrimary,
-                        height = 48.dp,
-                        horizontalPadding = 26.dp
-                    )
+                        else -> {
+                            Text(
+                                text = "Protected",
+                                style = NullgateTextStyles.DisplayStatus,
+                                color = colors.emerald,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Blocking ads and trackers",
+                                style = NullgateTextStyles.Body,
+                                color = colors.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(modifier = Modifier.height(24.dp))
+
+                            // Honest 1-tap immediate 15-minute pause + clear Turn off affordance
+                            CalmPillButton(
+                                text = "Pause for 15 min",
+                                onClick = { onPauseDurationSelected(15) },
+                                containerColor = colors.surfaceSubtle,
+                                borderColor = colors.divider,
+                                contentColor = colors.textPrimary,
+                                height = 48.dp,
+                                horizontalPadding = 26.dp
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            QuietHomeTextAction(
+                                text = "Turn off",
+                                onClick = onSelectOff
+                            )
+                        }
+                    }
                 }
 
                 GateStatus.PAUSED -> {
@@ -216,7 +305,7 @@ fun HomeScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Protection is turned off",
+                        text = "DNS filtering is off",
                         style = NullgateTextStyles.Body,
                         color = colors.textSecondary,
                         textAlign = TextAlign.Center
@@ -236,7 +325,7 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(0.75f))
+            Spacer(modifier = Modifier.weight(0.60f))
 
             if (hasCriticalAlert) {
                 // Zero orphan hairline above bordered notice surface (no double-framing)
@@ -271,14 +360,15 @@ fun HomeScreen(
                         )
                     }
 
-                    if (state.batteryRestricted) {
+                    if (showBatteryBanner) {
                         CalmNoticeSurface(
                             title = "Background battery limit",
                             body = "Android may pause Nullgate in the background. Allow unrestricted battery use to stay protected.",
                             tone = NoticeTone.AMBER,
                             actionLabel = "Open battery settings",
                             primaryAction = false,
-                            onAction = onOpenBatterySettings
+                            onAction = onOpenBatterySettings,
+                            onDismiss = onDismissBatteryBanner
                         )
                     }
                 }
@@ -294,15 +384,29 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.height(24.dp))
             } else {
-                if (state.batteryRestricted) {
-                    // Compact non-blocking battery reminder so live stats & Today's summary stay visible
+                if (showBatteryBanner) {
+                    // Compact non-blocking battery reminder with 7-day snooze so live stats stay visible
                     Spacer(modifier = Modifier.height(12.dp))
-                    CompactBatteryReminderRow(onClick = onOpenBatterySettings)
+                    CompactBatteryReminderRow(
+                        onClick = onOpenBatterySettings,
+                        onDismiss = onDismissBatteryBanner
+                    )
                     Spacer(modifier = Modifier.height(18.dp))
                 } else {
                     // Single 0.5dp horizontal hairline above the quiet two-number strip
                     CalmHairline()
                     Spacer(modifier = Modifier.height(24.dp))
+                }
+
+                val rightValue = if (state.totalQueries > 0L) {
+                    "%.1f%%".format(state.blockRatePct)
+                } else {
+                    "0"
+                }
+                val rightCaption = if (state.totalQueries > 0L) {
+                    "Of %,d lookups".format(state.totalQueries)
+                } else {
+                    "Lookups today"
                 }
 
                 Row(
@@ -311,7 +415,9 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -332,11 +438,13 @@ fun HomeScreen(
                     }
 
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics(mergeDescendants = true) {},
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "%.0f%%".format(state.localHandledPct),
+                            text = rightValue,
                             style = NullgateTextStyles.StatNumber,
                             color = colors.textPrimary,
                             maxLines = 1,
@@ -344,7 +452,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Answered locally",
+                            text = rightCaption,
                             style = NullgateTextStyles.Caption,
                             color = colors.textSecondary,
                             maxLines = 1,
@@ -358,6 +466,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(role = Role.Button, onClick = onOpenSummary)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -378,7 +487,10 @@ fun HomeScreen(
 }
 
 @Composable
-private fun CompactBatteryReminderRow(onClick: () -> Unit) {
+private fun CompactBatteryReminderRow(
+    onClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
     val colors = NullgateTheme.colors
     Row(
         modifier = Modifier
@@ -388,7 +500,7 @@ private fun CompactBatteryReminderRow(onClick: () -> Unit) {
             .background(colors.amberSoft)
             .border(1.dp, colors.amber.copy(alpha = 0.28f), NullgateRadii.NoticeShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -409,7 +521,22 @@ private fun CompactBatteryReminderRow(onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
         }
-        ForwardChevronIcon(tint = colors.amber)
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .semantics { contentDescription = "Dismiss battery reminder for 7 days" }
+                .clickable(role = Role.Button, onClick = onDismiss)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Later",
+                style = NullgateTextStyles.Caption,
+                color = colors.textMuted,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -422,8 +549,9 @@ private fun QuietHomeTextAction(
     Box(
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
