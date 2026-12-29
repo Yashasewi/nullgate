@@ -105,6 +105,11 @@ android {
             all {
                 it.jvmArgs("-Xmx2048m")
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2"
+                )
+                it.systemProperty("robolectric.dependency.repo.id", "google-maven-central")
             }
         }
     }
