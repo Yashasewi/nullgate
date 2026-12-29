@@ -27,15 +27,12 @@ enum class ActivityFilter(val label: String) {
     ALLOWED("Allowed")
 }
 
-enum class RuleProfilePreset(
-    val label: String,
-    val subtitle: String,
-    val ruleEstimate: String,
-    val listIds: Set<Int>
-) {
-    MINIMAL("Light", "OISD Big only", "~220k rules", setOf(0)),
-    BALANCED("Standard", "OISD Big + HaGeZi Multi Pro", "~360k rules", setOf(0, 11)),
-    STRICT("Strict", "OISD Big + HaGeZi Ultimate + Threat Intel", "~480k rules", setOf(0, 1, 12))
+enum class SyncStage {
+    IDLE,
+    PREPARING,
+    DOWNLOADING,
+    COMPILING,
+    RELOADING
 }
 
 data class QueryItem(
@@ -92,8 +89,16 @@ data class UndoOverrideAction(
 
 data class SyncProgressState(
     val isSyncing: Boolean = false,
+    val stage: SyncStage = SyncStage.IDLE,
     val statusText: String = "",
-    val progress: Float = 0f
+    val detailText: String = "",
+    val progress: Float? = null,
+    val completedLists: Int = 0,
+    val totalLists: Int = 0,
+    val activeListId: Int? = null,
+    val activeListName: String? = null,
+    val pendingListIds: Set<Int> = emptySet(),
+    val isCompileOnly: Boolean = false
 )
 
 data class NullgateUiState(

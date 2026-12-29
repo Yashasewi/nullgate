@@ -38,6 +38,7 @@ import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
+import dev.nullgate.app.state.SyncStage
 import dev.nullgate.app.ui.NullgateRootScreen
 import dev.nullgate.app.ui.theme.NullgateTheme
 import dev.nullgate.app.vpn.DomainLookupResultDto
@@ -249,6 +250,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun observeFilterSyncWork() {
+        val seenActiveWorkIds = mutableSetOf<java.util.UUID>()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WorkManager.getInstance(applicationContext)
@@ -258,22 +260,52 @@ class MainActivity : ComponentActivity() {
                         when (info.state) {
                             WorkInfo.State.ENQUEUED,
                             WorkInfo.State.RUNNING -> {
-                                viewModel.onWorkSyncStateChanged(isSyncing = true)
+                                seenActiveWorkIds.add(info.id)
+                                val p = info.progress
+                                val stage = when (p.getString(FilterSyncWorker.KEY_PROGRESS_STAGE)) {
+                                    FilterSyncWorker.STAGE_DOWNLOADING -> SyncStage.DOWNLOADING
+                                    FilterSyncWorker.STAGE_COMPILING -> SyncStage.COMPILING
+                                    FilterSyncWorker.STAGE_RELOADING -> SyncStage.RELOADING
+                                    else -> SyncStage.PREPARING
+                                }
+                                val listId = p.getInt(FilterSyncWorker.KEY_PROGRESS_LIST_ID, -1)
+                                    .takeIf { it >= 0 }
+                                val listName = p.getString(FilterSyncWorker.KEY_PROGRESS_LIST_NAME)
+                                val completed = p.getInt(FilterSyncWorker.KEY_PROGRESS_COMPLETED, 0)
+                                val total = p.getInt(FilterSyncWorker.KEY_PROGRESS_TOTAL, 0)
+                                val compileOnly = p.getBoolean(FilterSyncWorker.KEY_PROGRESS_COMPILE_ONLY, false)
+                                viewModel.onWorkSyncStateChanged(
+                                    isSyncing = true,
+                                    stage = stage,
+                                    activeListId = listId,
+                                    activeListName = listName,
+                                    completedLists = completed,
+                                    totalLists = total,
+                                    isCompileOnly = compileOnly
+                                )
                             }
                             WorkInfo.State.SUCCEEDED -> {
+                                val wasActive = seenActiveWorkIds.remove(info.id)
                                 val rules = info.outputData.getInt(FilterSyncWorker.KEY_COMPILED_RULES, 0)
                                 val bytes = info.outputData.getLong(FilterSyncWorker.KEY_COMPILED_BYTES, 0L)
                                 viewModel.onWorkSyncStateChanged(
                                     isSyncing = false,
                                     succeeded = true,
                                     compiledRules = rules,
-                                    compiledBytes = bytes
+                                    compiledBytes = bytes,
+                                    notifyCompletion = wasActive
                                 )
                             }
                             WorkInfo.State.FAILED -> {
-                                viewModel.onWorkSyncStateChanged(isSyncing = false, failed = true)
+                                val wasActive = seenActiveWorkIds.remove(info.id)
+                                viewModel.onWorkSyncStateChanged(
+                                    isSyncing = false,
+                                    failed = true,
+                                    notifyCompletion = wasActive
+                                )
                             }
                             else -> {
+                                seenActiveWorkIds.remove(info.id)
                                 viewModel.onWorkSyncStateChanged(isSyncing = false)
                             }
                         }

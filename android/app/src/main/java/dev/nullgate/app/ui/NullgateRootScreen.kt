@@ -205,7 +205,6 @@ fun NullgateRootScreen(
                             onToggleFilterList = { viewModel.toggleFilterList(it) },
                             onAddSuggestedList = { viewModel.addSuggestedFilterList(it) },
                             onRemoveFilterList = { viewModel.removeFilterList(it) },
-                            onApplyPreset = { viewModel.applyStarterProfile(it) },
                             onSyncNow = { viewModel.triggerFilterSync() },
                             onAddCustomRule = { d, a, w -> viewModel.addCustomRule(d, a, w) },
                             onRemoveCustomRule = { viewModel.removeCustomRule(it) },

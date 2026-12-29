@@ -51,74 +51,74 @@ object SuggestedFilterCatalog {
         url = "https://big.oisd.nl/domainswild",
         category = SuggestedListCategory.ESSENTIALS,
         estimatedRules = 220_000,
-        sizeHint = "~220k domains",
+        sizeHint = "220k domains",
         recommended = true
     )
 
     val HAGEZI_ULTIMATE = SuggestedFilterList(
         id = 1,
         name = "HaGeZi Ultimate",
-        description = "Strictest tracker, telemetry, and ad blocking",
+        description = "Strictest ad, tracker, and telemetry blocking",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate.txt",
         category = SuggestedListCategory.ESSENTIALS,
         estimatedRules = 310_000,
-        sizeHint = "~310k domains"
+        sizeHint = "310k domains"
     )
 
     val STEVEN_BLACK = SuggestedFilterList(
         id = 2,
         name = "StevenBlack Hosts",
-        description = "Classic unified adware and malware hosts list",
+        description = "Unified adware and malware hosts list",
         url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
         category = SuggestedListCategory.ESSENTIALS,
         estimatedRules = 85_000,
-        sizeHint = "~85k domains"
+        sizeHint = "85k domains"
     )
 
     val ADGUARD_DNS = SuggestedFilterList(
         id = 10,
         name = "AdGuard DNS Filter",
-        description = "Lightweight ad and tracker filter maintained by AdGuard",
+        description = "Lightweight ad and tracker protection",
         url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
         category = SuggestedListCategory.ESSENTIALS,
         estimatedRules = 65_000,
-        sizeHint = "~65k domains"
+        sizeHint = "65k domains"
     )
 
     val HAGEZI_PRO = SuggestedFilterList(
         id = 11,
         name = "HaGeZi Multi Pro",
-        description = "Balanced ads, trackers, and telemetry protection",
+        description = "Balanced ads, trackers, and telemetry",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.txt",
         category = SuggestedListCategory.ESSENTIALS,
         estimatedRules = 230_000,
-        sizeHint = "~230k domains"
+        sizeHint = "230k domains"
     )
 
     val HAGEZI_TIF_MEDIUM = SuggestedFilterList(
         id = 12,
         name = "HaGeZi Threat Intelligence",
-        description = "Blocks malware, phishing, scam, and malicious domains",
+        description = "Malware, phishing, and scam domains",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium.txt",
         category = SuggestedListCategory.SECURITY,
         estimatedRules = 160_000,
-        sizeHint = "~160k domains"
+        sizeHint = "160k domains"
     )
 
     val HAGEZI_BYPASS = SuggestedFilterList(
         id = 13,
         name = "DoH / VPN Bypass Block",
-        description = "Stops apps from bypassing local DNS filtering",
+        description = "Stops apps from bypassing local DNS",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-vpn-proxy-bypass.txt",
         category = SuggestedListCategory.SECURITY,
         estimatedRules = 3_000,
-        sizeHint = "~3k domains"
+        sizeHint = "3k domains"
     )
 
     val HAGEZI_NATIVE_SAMSUNG = SuggestedFilterList(
         id = 14,
         name = "Samsung Telemetry",
-        description = "Blocks native Samsung device tracking and diagnostics",
+        description = "Blocks native Samsung tracking and diagnostics",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.samsung.txt",
         category = SuggestedListCategory.TELEMETRY,
         estimatedRules = 200,
@@ -128,7 +128,7 @@ object SuggestedFilterCatalog {
     val HAGEZI_NATIVE_XIAOMI = SuggestedFilterList(
         id = 15,
         name = "Xiaomi Telemetry",
-        description = "Blocks native Xiaomi, MIUI, and HyperOS tracking",
+        description = "Blocks Xiaomi, MIUI, and HyperOS tracking",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.xiaomi.txt",
         category = SuggestedListCategory.TELEMETRY,
         estimatedRules = 400,
@@ -138,7 +138,7 @@ object SuggestedFilterCatalog {
     val HAGEZI_NATIVE_WINDOWS = SuggestedFilterList(
         id = 16,
         name = "Windows & Office Telemetry",
-        description = "Blocks Microsoft Windows and Office telemetry endpoints",
+        description = "Blocks Microsoft Windows and Office diagnostics",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.winoffice.txt",
         category = SuggestedListCategory.TELEMETRY,
         estimatedRules = 300,
@@ -147,12 +147,12 @@ object SuggestedFilterCatalog {
 
     val HAGEZI_NSFW = SuggestedFilterList(
         id = 17,
-        name = "Adult Content (NSFW)",
-        description = "Blocks adult and explicit domains across apps",
+        name = "Adult Content",
+        description = "Blocks adult and explicit domains",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw.txt",
         category = SuggestedListCategory.CONTENT,
         estimatedRules = 250_000,
-        sizeHint = "~250k domains"
+        sizeHint = "250k domains"
     )
 
     val HAGEZI_GAMBLING = SuggestedFilterList(
@@ -162,17 +162,17 @@ object SuggestedFilterCatalog {
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.txt",
         category = SuggestedListCategory.CONTENT,
         estimatedRules = 90_000,
-        sizeHint = "~90k domains"
+        sizeHint = "90k domains"
     )
 
     val HAGEZI_SOCIAL = SuggestedFilterList(
         id = 19,
         name = "Social Media",
-        description = "Blocks major social networks for distraction-free focus",
+        description = "Blocks major social networks for focus",
         url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/social.txt",
         category = SuggestedListCategory.CONTENT,
         estimatedRules = 5_000,
-        sizeHint = "~5k domains"
+        sizeHint = "5k domains"
     )
 
     val ALL: List<SuggestedFilterList> = listOf(

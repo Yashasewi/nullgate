@@ -64,16 +64,37 @@ class FilterSyncWorker(
         val now = System.currentTimeMillis()
         var downloadSuccessCount = 0
 
+        val downloadTargetIds = enabledLists
+            .filter { list ->
+                val outFile = File(listsDir, "list_${list.id}.txt")
+                !compileOnly || !outFile.exists() || outFile.length() == 0L
+            }
+            .map { it.id }
+            .toSet()
+        val totalDownloads = downloadTargetIds.size
+        var downloadIndex = 0
+
         for (list in enabledLists) {
             val outFile = File(listsDir, "list_${list.id}.txt")
-            val shouldDownload = !compileOnly || !outFile.exists() || outFile.length() == 0L
+            val shouldDownload = list.id in downloadTargetIds
             if (shouldDownload) {
+                setProgress(
+                    workDataOf(
+                        KEY_PROGRESS_STAGE to STAGE_DOWNLOADING,
+                        KEY_PROGRESS_LIST_ID to list.id,
+                        KEY_PROGRESS_LIST_NAME to list.name,
+                        KEY_PROGRESS_COMPLETED to downloadIndex,
+                        KEY_PROGRESS_TOTAL to totalDownloads,
+                        KEY_PROGRESS_COMPILE_ONLY to false
+                    )
+                )
                 val downloadResult = downloadWithConditionalHeaders(
                     urlStr = list.url,
                     targetFile = outFile,
                     etag = list.etag,
                     lastModified = list.lastModified
                 )
+                downloadIndex++
 
                 if (downloadResult.ok) {
                     downloadSuccessCount++
@@ -104,6 +125,17 @@ class FilterSyncWorker(
             Log.w(TAG, "No filter list files available after sync attempt; scheduling retry")
             return@withContext Result.retry()
         }
+
+        setProgress(
+            workDataOf(
+                KEY_PROGRESS_STAGE to STAGE_COMPILING,
+                KEY_PROGRESS_LIST_ID to -1,
+                KEY_PROGRESS_LIST_NAME to "",
+                KEY_PROGRESS_COMPLETED to totalDownloads,
+                KEY_PROGRESS_TOTAL to totalDownloads,
+                KEY_PROGRESS_COMPILE_ONLY to (totalDownloads == 0)
+            )
+        )
 
         val spec = CompileSpecDto(
             lists = compileEntries,
@@ -148,6 +180,16 @@ class FilterSyncWorker(
         // without spawning `:vpn` if protection is currently OFF.
         val runtime = NullgateVpnService.readCrossProcessRuntimeState(applicationContext)
         if (runtime.state != NullgateVpnService.STATE_OFF) {
+            setProgress(
+                workDataOf(
+                    KEY_PROGRESS_STAGE to STAGE_RELOADING,
+                    KEY_PROGRESS_LIST_ID to -1,
+                    KEY_PROGRESS_LIST_NAME to "",
+                    KEY_PROGRESS_COMPLETED to totalDownloads,
+                    KEY_PROGRESS_TOTAL to totalDownloads,
+                    KEY_PROGRESS_COMPILE_ONLY to (totalDownloads == 0)
+                )
+            )
             val reloadIntent = Intent(applicationContext, NullgateVpnService::class.java).apply {
                 action = NullgateVpnService.ACTION_RELOAD_DB
                 putExtra(NullgateVpnService.EXTRA_NGDB_PATH, ngdbFile.absolutePath)
@@ -255,6 +297,17 @@ class FilterSyncWorker(
         const val KEY_COMPILED_RULES = "compiled_rules"
         const val KEY_COMPILED_BYTES = "compiled_bytes"
         const val KEY_COMPILE_MS = "compile_ms"
+
+        const val KEY_PROGRESS_STAGE = "progress_stage"
+        const val KEY_PROGRESS_LIST_ID = "progress_list_id"
+        const val KEY_PROGRESS_LIST_NAME = "progress_list_name"
+        const val KEY_PROGRESS_COMPLETED = "progress_completed"
+        const val KEY_PROGRESS_TOTAL = "progress_total"
+        const val KEY_PROGRESS_COMPILE_ONLY = "progress_compile_only"
+
+        const val STAGE_DOWNLOADING = "downloading"
+        const val STAGE_COMPILING = "compiling"
+        const val STAGE_RELOADING = "reloading"
 
         fun deleteCachedListFile(context: Context, listId: Int) {
             runCatching {

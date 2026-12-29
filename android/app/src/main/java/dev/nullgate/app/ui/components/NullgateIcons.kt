@@ -306,3 +306,72 @@ fun DisclosureChevronIcon(
         )
     }
 }
+
+@Composable
+fun SyncRefreshIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 15.dp
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val sw = 1.6.dp.toPx()
+        val inset = sw * 1.15f
+        val arcSize = androidx.compose.ui.geometry.Size(
+            this.size.width - inset * 2f,
+            this.size.height - inset * 2f
+        )
+        val topLeft = Offset(inset, inset)
+        // Top-right curved arrow arc
+        drawArc(
+            color = tint,
+            startAngle = -145f,
+            sweepAngle = 120f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+        // Bottom-left curved arrow arc
+        drawArc(
+            color = tint,
+            startAngle = 35f,
+            sweepAngle = 120f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+        // Top-right arrowhead
+        val topTip = Offset(this.size.width * 0.85f, this.size.height * 0.31f)
+        drawLine(
+            color = tint,
+            start = Offset(topTip.x - this.size.width * 0.17f, topTip.y - this.size.height * 0.04f),
+            end = topTip,
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(topTip.x - this.size.width * 0.02f, topTip.y - this.size.height * 0.19f),
+            end = topTip,
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        // Bottom-left arrowhead
+        val botTip = Offset(this.size.width * 0.15f, this.size.height * 0.69f)
+        drawLine(
+            color = tint,
+            start = Offset(botTip.x + this.size.width * 0.17f, botTip.y + this.size.height * 0.04f),
+            end = botTip,
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(botTip.x + this.size.width * 0.02f, botTip.y + this.size.height * 0.19f),
+            end = botTip,
+            strokeWidth = sw,
+            cap = StrokeCap.Round
+        )
+    }
+}

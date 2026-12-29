@@ -271,25 +271,113 @@ class NullgateViewModel(
         succeeded: Boolean = false,
         failed: Boolean = false,
         compiledRules: Int = 0,
-        compiledBytes: Long = 0L
+        compiledBytes: Long = 0L,
+        stage: SyncStage = SyncStage.PREPARING,
+        activeListId: Int? = null,
+        activeListName: String? = null,
+        completedLists: Int = 0,
+        totalLists: Int = 0,
+        isCompileOnly: Boolean = false,
+        notifyCompletion: Boolean = true
     ) {
         if (isSyncing) {
-            _uiState.update {
-                it.copy(
-                    syncProgress = SyncProgressState(
+            _uiState.update { state ->
+                val current = state.syncProgress
+                val nextProgress: SyncProgressState = when (stage) {
+                    SyncStage.DOWNLOADING -> {
+                        val frac = if (totalLists > 0) {
+                            ((completedLists.toFloat() + 0.25f) / totalLists.toFloat()).coerceIn(0.08f, 0.85f)
+                        } else {
+                            null
+                        }
+                        val cleanName = activeListName?.takeIf { it.isNotBlank() }
+                        val stepIndex = (completedLists + 1).coerceAtMost(totalLists.coerceAtLeast(1))
+                        SyncProgressState(
+                            isSyncing = true,
+                            stage = SyncStage.DOWNLOADING,
+                            statusText = if (cleanName != null) {
+                                "Downloading $cleanName"
+                            } else {
+                                "Downloading lists"
+                            },
+                            detailText = if (totalLists > 1) {
+                                "$stepIndex of $totalLists"
+                            } else {
+                                ""
+                            },
+                            progress = frac,
+                            completedLists = completedLists,
+                            totalLists = totalLists,
+                            activeListId = activeListId,
+                            activeListName = cleanName,
+                            pendingListIds = if (activeListId != null) {
+                                current.pendingListIds + activeListId
+                            } else {
+                                current.pendingListIds
+                            },
+                            isCompileOnly = false
+                        )
+                    }
+
+                    SyncStage.COMPILING -> SyncProgressState(
                         isSyncing = true,
-                        statusText = "Updating filter lists…",
-                        progress = 0.65f
+                        stage = SyncStage.COMPILING,
+                        statusText = if (isCompileOnly) {
+                            "Updating rules"
+                        } else {
+                            "Building rule index"
+                        },
+                        detailText = "",
+                        progress = if (isCompileOnly) null else 0.90f,
+                        completedLists = completedLists,
+                        totalLists = totalLists,
+                        activeListId = null,
+                        activeListName = null,
+                        pendingListIds = current.pendingListIds,
+                        isCompileOnly = isCompileOnly
                     )
-                )
+
+                    SyncStage.RELOADING -> SyncProgressState(
+                        isSyncing = true,
+                        stage = SyncStage.RELOADING,
+                        statusText = "Applying updates",
+                        detailText = "",
+                        progress = 0.96f,
+                        completedLists = completedLists,
+                        totalLists = totalLists,
+                        activeListId = null,
+                        activeListName = null,
+                        pendingListIds = current.pendingListIds,
+                        isCompileOnly = isCompileOnly
+                    )
+
+                    else -> {
+                        // Preserve optimistic per-list state while WorkManager is transitioning ENQUEUED -> RUNNING
+                        if (current.isSyncing && current.statusText.isNotBlank()) {
+                            current
+                        } else {
+                            SyncProgressState(
+                                isSyncing = true,
+                                stage = SyncStage.PREPARING,
+                                statusText = "Checking for updates",
+                                detailText = "",
+                                progress = null,
+                                isCompileOnly = isCompileOnly
+                            )
+                        }
+                    }
+                }
+                state.copy(syncProgress = nextProgress)
             }
             return
         }
 
         if (succeeded) {
             val now = System.currentTimeMillis()
-            val showToast = (now - lastSyncedToastAtMs) > 2_000L
-            lastSyncedToastAtMs = now
+            val showToast = notifyCompletion && (now - lastSyncedToastAtMs) > 2_000L
+            if (showToast) {
+                lastSyncedToastAtMs = now
+            }
             val msg = if (compiledRules > 0) {
                 "Updated %,d domains".format(compiledRules)
             } else {
@@ -300,7 +388,7 @@ class NullgateViewModel(
                     syncProgress = SyncProgressState(isSyncing = false),
                     dbRules = compiledRules.toLong(),
                     dbMmapBytes = if (compiledBytes > 0L) compiledBytes else it.dbMmapBytes,
-                    lastSyncLabel = "Updated just now",
+                    lastSyncLabel = if (notifyCompletion) "Updated just now" else it.lastSyncLabel,
                     transientMessage = if (showToast) msg else it.transientMessage
                 )
             }
@@ -309,7 +397,11 @@ class NullgateViewModel(
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(isSyncing = false),
-                    transientMessage = "Filter list update failed — check connection"
+                    transientMessage = if (notifyCompletion) {
+                        "Filter list update failed — check connection"
+                    } else {
+                        it.transientMessage
+                    }
                 )
             }
         } else {
@@ -646,20 +738,55 @@ class NullgateViewModel(
 
     fun toggleFilterList(id: Int) {
         var newEnabled: Boolean? = null
+        var toggledListName: String? = null
+        var needsFreshDownload = false
         _uiState.update { state ->
             val updated = state.filterLists.map { list ->
                 if (list.id == id) {
-                    newEnabled = !list.enabled
-                    list.copy(enabled = !list.enabled)
+                    val nextEnabled = !list.enabled
+                    newEnabled = nextEnabled
+                    toggledListName = list.name
+                    if (nextEnabled && list.lastSyncedMs == 0L) {
+                        needsFreshDownload = true
+                    }
+                    list.copy(enabled = nextEnabled)
                 } else {
                     list
                 }
             }
             val totalRules = estimateLocalRuleCount(updated)
+            val nextSync = if (onSyncRequested != null && newEnabled != null) {
+                if (needsFreshDownload) {
+                    SyncProgressState(
+                        isSyncing = true,
+                        stage = SyncStage.DOWNLOADING,
+                        statusText = "Downloading ${toggledListName ?: "list"}",
+                        detailText = "",
+                        progress = null,
+                        activeListId = id,
+                        activeListName = toggledListName,
+                        pendingListIds = state.syncProgress.pendingListIds + id,
+                        isCompileOnly = false
+                    )
+                } else {
+                    SyncProgressState(
+                        isSyncing = true,
+                        stage = SyncStage.COMPILING,
+                        statusText = "Updating rules",
+                        detailText = "",
+                        progress = null,
+                        pendingListIds = state.syncProgress.pendingListIds,
+                        isCompileOnly = true
+                    )
+                }
+            } else {
+                state.syncProgress
+            }
             state.copy(
                 filterLists = updated,
                 dbRules = if (database == null) totalRules else state.dbRules,
-                dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes
+                dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
+                syncProgress = nextSync
             )
         }
         val enabled = newEnabled
@@ -667,7 +794,7 @@ class NullgateViewModel(
             viewModelScope.launch(Dispatchers.IO) {
                 runCatching { database.filterListDao().setEnabled(id, enabled) }
             }
-            scheduleRuleRecompile(compileOnly = true)
+            scheduleRuleRecompile(compileOnly = !needsFreshDownload)
         }
     }
 
@@ -675,6 +802,7 @@ class NullgateViewModel(
         val targetUrl = SuggestedFilterCatalog.normalizedUrl(suggestion.url)
         var addedEntity: FilterListEntity? = null
         var reenabledId: Int? = null
+        var needsFreshDownload = false
 
         _uiState.update { state ->
             val existing = state.filterLists.firstOrNull {
@@ -684,27 +812,73 @@ class NullgateViewModel(
                 existing != null && existing.enabled -> state
                 existing != null -> {
                     reenabledId = existing.id
+                    needsFreshDownload = existing.lastSyncedMs == 0L
                     val updated = state.filterLists.map {
                         if (it.id == existing.id) it.copy(enabled = true) else it
                     }
                     val totalRules = estimateLocalRuleCount(updated)
+                    val nextSync = if (onSyncRequested != null) {
+                        if (needsFreshDownload) {
+                            SyncProgressState(
+                                isSyncing = true,
+                                stage = SyncStage.DOWNLOADING,
+                                statusText = "Downloading ${existing.name}",
+                                detailText = "",
+                                progress = null,
+                                activeListId = existing.id,
+                                activeListName = existing.name,
+                                pendingListIds = state.syncProgress.pendingListIds + existing.id,
+                                isCompileOnly = false
+                            )
+                        } else {
+                            SyncProgressState(
+                                isSyncing = true,
+                                stage = SyncStage.COMPILING,
+                                statusText = "Updating rules",
+                                detailText = "",
+                                progress = null,
+                                pendingListIds = state.syncProgress.pendingListIds,
+                                isCompileOnly = true
+                            )
+                        }
+                    } else {
+                        state.syncProgress
+                    }
                     state.copy(
                         filterLists = updated,
                         dbRules = if (database == null) totalRules else state.dbRules,
                         dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
-                        transientMessage = "Enabled ${existing.name}"
+                        syncProgress = nextSync,
+                        transientMessage = if (onSyncRequested == null) "Enabled ${existing.name}" else state.transientMessage
                     )
                 }
                 else -> {
                     val entity = suggestion.toEntity(enabled = true)
                     addedEntity = entity
+                    needsFreshDownload = true
                     val updated = state.filterLists + entity
                     val totalRules = estimateLocalRuleCount(updated)
+                    val nextSync = if (onSyncRequested != null) {
+                        SyncProgressState(
+                            isSyncing = true,
+                            stage = SyncStage.DOWNLOADING,
+                            statusText = "Downloading ${suggestion.name}",
+                            detailText = "",
+                            progress = null,
+                            activeListId = entity.id,
+                            activeListName = suggestion.name,
+                            pendingListIds = state.syncProgress.pendingListIds + entity.id,
+                            isCompileOnly = false
+                        )
+                    } else {
+                        state.syncProgress
+                    }
                     state.copy(
                         filterLists = updated,
                         dbRules = if (database == null) totalRules else state.dbRules,
                         dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
-                        transientMessage = "Added ${suggestion.name}"
+                        syncProgress = nextSync,
+                        transientMessage = if (onSyncRequested == null) "Added ${suggestion.name}" else state.transientMessage
                     )
                 }
             }
@@ -724,7 +898,7 @@ class NullgateViewModel(
                     viewModelScope.launch(Dispatchers.IO) {
                         runCatching { database.filterListDao().setEnabled(existingId, true) }
                     }
-                    scheduleRuleRecompile(compileOnly = true)
+                    scheduleRuleRecompile(compileOnly = !needsFreshDownload)
                 }
             }
         }
@@ -737,10 +911,24 @@ class NullgateViewModel(
             removedList = target
             val updated = state.filterLists.filterNot { it.id == id }
             val totalRules = estimateLocalRuleCount(updated)
+            val nextSync = if (onSyncRequested != null) {
+                SyncProgressState(
+                    isSyncing = true,
+                    stage = SyncStage.COMPILING,
+                    statusText = "Updating rules",
+                    detailText = "",
+                    progress = null,
+                    pendingListIds = state.syncProgress.pendingListIds - id,
+                    isCompileOnly = true
+                )
+            } else {
+                state.syncProgress
+            }
             state.copy(
                 filterLists = updated,
                 dbRules = if (database == null) totalRules else state.dbRules,
                 dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
+                syncProgress = nextSync,
                 transientMessage = "Removed ${target.name}"
             )
         }
@@ -751,49 +939,6 @@ class NullgateViewModel(
                 runCatching { onFilterListRemoved?.invoke(removed.id) }
             }
             scheduleRuleRecompile(compileOnly = true)
-        }
-    }
-
-    fun applyStarterProfile(preset: RuleProfilePreset) {
-        val targetIds = preset.listIds
-        var updatedLists: List<FilterListEntity> = emptyList()
-        var needsDownload = false
-
-        _uiState.update { state ->
-            val existingUpdated = state.filterLists.map { list ->
-                if (list.isCustom) {
-                    list
-                } else {
-                    val enabled = list.id in targetIds
-                    if (enabled && list.lastSyncedMs == 0L) {
-                        needsDownload = true
-                    }
-                    list.copy(enabled = enabled)
-                }
-            }
-            val presentIds = existingUpdated.map { it.id }.toSet()
-            val addedMissing = targetIds
-                .filterNot { it in presentIds }
-                .mapNotNull { SuggestedFilterCatalog.byId(it)?.toEntity(enabled = true) }
-            if (addedMissing.isNotEmpty()) {
-                needsDownload = true
-            }
-            val updated = (existingUpdated + addedMissing)
-                .sortedWith(compareBy<FilterListEntity> { it.isCustom }.thenBy { it.id })
-            updatedLists = updated
-            val totalRules = estimateLocalRuleCount(updated)
-            state.copy(
-                filterLists = updated,
-                dbRules = if (database == null) totalRules else state.dbRules,
-                dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
-                transientMessage = "Applied ${preset.label} preset"
-            )
-        }
-        if (database != null && updatedLists.isNotEmpty()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { database.filterListDao().upsertAll(updatedLists) }
-            }
-            scheduleRuleRecompile(compileOnly = !needsDownload)
         }
     }
 
@@ -879,9 +1024,25 @@ class NullgateViewModel(
                 isCustom = true
             )
             createdItem = item
+            val nextSync = if (onSyncRequested != null) {
+                SyncProgressState(
+                    isSyncing = true,
+                    stage = SyncStage.DOWNLOADING,
+                    statusText = "Downloading $cleanName",
+                    detailText = "",
+                    progress = null,
+                    activeListId = item.id,
+                    activeListName = cleanName,
+                    pendingListIds = state.syncProgress.pendingListIds + item.id,
+                    isCompileOnly = false
+                )
+            } else {
+                state.syncProgress
+            }
             state.copy(
                 filterLists = state.filterLists + item,
-                transientMessage = "Added $cleanName"
+                syncProgress = nextSync,
+                transientMessage = if (onSyncRequested == null) "Added $cleanName" else state.transientMessage
             )
         }
         val item = createdItem
@@ -895,13 +1056,31 @@ class NullgateViewModel(
 
     fun triggerFilterSync() {
         val trigger = onSyncRequested
+        val enabledLists = _uiState.value.filterLists.filter { it.enabled }
+        val firstList = enabledLists.firstOrNull()
         if (trigger != null) {
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(
                         isSyncing = true,
-                        statusText = "Updating filter lists…",
-                        progress = 0.5f
+                        stage = if (firstList != null) SyncStage.DOWNLOADING else SyncStage.COMPILING,
+                        statusText = if (firstList != null) {
+                            "Downloading ${firstList.name}"
+                        } else {
+                            "Updating rules"
+                        },
+                        detailText = if (enabledLists.size > 1) {
+                            "1 of ${enabledLists.size}"
+                        } else {
+                            ""
+                        },
+                        progress = if (enabledLists.isNotEmpty()) 0.10f else null,
+                        completedLists = 0,
+                        totalLists = enabledLists.size,
+                        activeListId = firstList?.id,
+                        activeListName = firstList?.name,
+                        pendingListIds = enabledLists.map { l -> l.id }.toSet(),
+                        isCompileOnly = enabledLists.isEmpty()
                     )
                 )
             }
@@ -909,18 +1088,42 @@ class NullgateViewModel(
             return
         }
         viewModelScope.launch {
-            val rulesCount = _uiState.value.filterLists.filter { it.enabled }.sumOf { it.ruleCount }
-                .coerceAtLeast(468_194)
+            val rulesCount = estimateLocalRuleCount(_uiState.value.filterLists)
+                .coerceAtLeast(219_794L)
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(
                         isSyncing = true,
-                        statusText = "Updating filter lists…",
-                        progress = 0.65f
+                        stage = SyncStage.DOWNLOADING,
+                        statusText = if (firstList != null) {
+                            "Downloading ${firstList.name}"
+                        } else {
+                            "Downloading lists"
+                        },
+                        detailText = if (enabledLists.size > 1) "1 of ${enabledLists.size}" else "",
+                        progress = 0.45f,
+                        completedLists = 0,
+                        totalLists = enabledLists.size.coerceAtLeast(1),
+                        activeListId = firstList?.id,
+                        activeListName = firstList?.name
                     )
                 )
             }
-            delay(350L)
+            delay(200L)
+            _uiState.update {
+                it.copy(
+                    syncProgress = SyncProgressState(
+                        isSyncing = true,
+                        stage = SyncStage.COMPILING,
+                        statusText = "Building rule index",
+                        detailText = "",
+                        progress = 0.90f,
+                        completedLists = enabledLists.size.coerceAtLeast(1),
+                        totalLists = enabledLists.size.coerceAtLeast(1)
+                    )
+                )
+            }
+            delay(180L)
             _uiState.update {
                 it.copy(
                     syncProgress = SyncProgressState(isSyncing = false),

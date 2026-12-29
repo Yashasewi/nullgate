@@ -7,15 +7,20 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.nullgate.app.data.NullgateConfig
+import dev.nullgate.app.data.SuggestedFilterCatalog
 import dev.nullgate.app.data.ThemeMode
 import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
+import dev.nullgate.app.state.SyncProgressState
+import dev.nullgate.app.state.SyncStage
 import dev.nullgate.app.ui.NullgateDestination
 import dev.nullgate.app.ui.NullgateRootScreen
 import dev.nullgate.app.ui.theme.NullgateTheme
@@ -285,6 +290,90 @@ class ScreenshotCaptureTest {
     }
 
     @Test
+    fun capture09_rulesSyncingDark() {
+        val lists = listOf(
+            SuggestedFilterCatalog.OISD_BIG.toEntity(enabled = true).copy(ruleCount = 220_418, lastSyncedMs = 1_700_000_000_000L),
+            SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.toEntity(enabled = true).copy(ruleCount = 0, lastSyncedMs = 0L),
+            SuggestedFilterCatalog.STEVEN_BLACK.toEntity(enabled = false).copy(ruleCount = 85_210, lastSyncedMs = 1_700_000_000_000L)
+        )
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                dbRules = 220_418L,
+                filterLists = lists,
+                syncProgress = SyncProgressState(
+                    isSyncing = true,
+                    stage = SyncStage.DOWNLOADING,
+                    statusText = "Downloading HaGeZi Threat Intelligence",
+                    detailText = "2 of 2",
+                    progress = 0.62f,
+                    completedLists = 1,
+                    totalLists = 2,
+                    activeListId = SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id,
+                    activeListName = SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.name,
+                    pendingListIds = setOf(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id)
+                ),
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.LISTS
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(360L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Downloading HaGeZi Threat Intelligence").assertIsDisplayed()
+        composeRule.onNodeWithText("2 of 2").assertIsDisplayed()
+        composeRule.onNodeWithText("Protection level").assertDoesNotExist()
+
+        val decorView: View = composeRule.activity.window.decorView
+        val width = decorView.width.coerceAtLeast(1080)
+        val height = decorView.height.coerceAtLeast(2400)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        composeRule.runOnUiThread {
+            val canvas = Canvas(bitmap)
+            decorView.draw(canvas)
+        }
+        val outFile = File(screenshotDir(), "09-rules-syncing-dark.png")
+        FileOutputStream(outFile).use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+        bitmap.recycle()
+        assertTrue("Screenshot missing: ${outFile.absolutePath}", outFile.exists())
+        assertTrue("Screenshot unexpectedly tiny: ${outFile.length()} bytes", outFile.length() > 15_000L)
+    }
+
+    @Test
+    fun capture10_rulesLight() {
+        renderAndCapture(
+            filename = "10-rules-light.png",
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                dbRules = 219_794L,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.LIGHT,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            destination = NullgateDestination.LISTS,
+            assertionText = "219,794 domains active"
+        )
+    }
+
+    @Test
     fun listsScreenSuggestedCatalog_filtersByCategoryAndAddsInOneTap() {
         val vm = NullgateViewModel(
             initialState = NullgateUiState(
@@ -312,9 +401,10 @@ class ScreenshotCaptureTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Your lists").assertIsDisplayed()
         composeRule.onNodeWithText("Suggested lists").assertIsDisplayed()
+        composeRule.onNodeWithText("Protection level").assertDoesNotExist()
 
         // Tap Security category chip and 1-tap Add HaGeZi Threat Intelligence
-        composeRule.onNodeWithText("Security").performClick()
+        composeRule.onNode(hasText("Security") and hasClickAction()).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("HaGeZi Threat Intelligence").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Add HaGeZi Threat Intelligence").performClick()

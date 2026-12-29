@@ -1,7 +1,14 @@
 package dev.nullgate.app.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -259,6 +271,124 @@ fun CalmRadioIndicator(
                     .clip(CircleShape)
                     .background(colors.emerald)
             )
+        }
+    }
+}
+
+/**
+ * Lightweight pure-Compose rotating arc spinner that matches Nullgate's calm geometry.
+ */
+@Composable
+fun CalmLoadingSpinner(
+    modifier: Modifier = Modifier,
+    size: Dp = 18.dp,
+    strokeWidth: Dp = 2.dp,
+    color: Color = NullgateTheme.colors.emerald,
+    trackColor: Color = NullgateTheme.colors.divider
+) {
+    val infinite = rememberInfiniteTransition(label = "CalmSpinner")
+    val angle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "CalmSpinnerAngle"
+    )
+
+    Canvas(modifier = modifier.size(size)) {
+        val sw = strokeWidth.toPx()
+        val inset = sw / 2f
+        val arcSize = Size(this.size.width - sw, this.size.height - sw)
+        val topLeft = Offset(inset, inset)
+        drawArc(
+            color = trackColor,
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = color,
+            startAngle = angle - 90f,
+            sweepAngle = 105f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = sw, cap = StrokeCap.Round)
+        )
+    }
+}
+
+/**
+ * Calm rounded linear progress track supporting both determinate (0f..1f) and
+ * smooth indeterminate sweep (progress == null) states.
+ */
+@Composable
+fun CalmProgressBar(
+    progress: Float?,
+    modifier: Modifier = Modifier,
+    height: Dp = 4.dp,
+    color: Color = NullgateTheme.colors.emerald,
+    trackColor: Color = NullgateTheme.colors.divider
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = (progress ?: 0f).coerceIn(0.04f, 1f),
+        animationSpec = tween(durationMillis = 260),
+        label = "CalmProgressValue"
+    )
+    val sweepFraction = if (progress == null) {
+        val infinite = rememberInfiniteTransition(label = "CalmProgressSweep")
+        val offset by infinite.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "CalmProgressOffset"
+        )
+        offset
+    } else {
+        0f
+    }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+    ) {
+        val r = CornerRadius(size.height / 2f, size.height / 2f)
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = r
+        )
+        if (progress != null) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset.Zero,
+                size = Size(size.width * animatedProgress, size.height),
+                cornerRadius = r
+            )
+        } else {
+            val segWidth = size.width * 0.36f
+            val startX = (sweepFraction * size.width).coerceAtLeast(0f)
+            val endX = ((sweepFraction * size.width) + segWidth).coerceAtMost(size.width)
+            val w = (endX - startX).coerceAtLeast(0f)
+            if (w > 0f) {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(startX, 0f),
+                    size = Size(w, size.height),
+                    cornerRadius = r
+                )
+            }
         }
     }
 }

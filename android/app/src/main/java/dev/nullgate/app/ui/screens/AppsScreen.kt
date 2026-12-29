@@ -58,6 +58,7 @@ import dev.nullgate.app.state.InstalledAppItem
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.ui.components.BackChevronIcon
 import dev.nullgate.app.ui.components.CalmHairline
+import dev.nullgate.app.ui.components.CalmLoadingSpinner
 import dev.nullgate.app.ui.components.CalmNoticeSurface
 import dev.nullgate.app.ui.components.CalmSegmentedControl
 import dev.nullgate.app.ui.components.CalmSwitch
@@ -334,12 +335,19 @@ fun AppsScreen(
 
                 if (state.isLoadingApps && filteredApps.isEmpty()) {
                     item(key = "loading_state") {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 48.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(vertical = 52.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            CalmLoadingSpinner(
+                                size = 22.dp,
+                                strokeWidth = 2.2.dp,
+                                color = colors.emerald,
+                                trackColor = colors.divider
+                            )
                             Text(
                                 text = "Loading installed apps…",
                                 style = NullgateTextStyles.BodySmall,

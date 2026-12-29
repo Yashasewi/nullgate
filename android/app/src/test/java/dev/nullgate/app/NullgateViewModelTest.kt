@@ -15,7 +15,7 @@ import dev.nullgate.app.state.GateStatus
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.state.QueryOutcome
-import dev.nullgate.app.state.RuleProfilePreset
+import dev.nullgate.app.state.SyncStage
 import dev.nullgate.app.ui.screens.parseCustomDnsEndpoint
 import dev.nullgate.app.vpn.AnalyticsSnapshotDto
 import dev.nullgate.app.vpn.CompileListEntryDto
@@ -242,7 +242,7 @@ class NullgateViewModelTest {
     }
 
     @Test
-    fun wildcardCustomRuleCreation_andMonotonicPresets() {
+    fun wildcardCustomRuleCreation_andExactRules() {
         val vm = NullgateViewModel(autoStartClock = false)
         vm.addCustomRule("*.tracker.example.com", action = "deny", wildcard = false)
 
@@ -257,12 +257,6 @@ class NullgateViewModelTest {
         assertEquals("exact.example.com", exact.domain)
         assertEquals("allow", exact.action)
         assertFalse(exact.wildcard)
-
-        // Monotonic preset order: Light -> Standard -> Strict
-        assertEquals(
-            listOf("Light", "Standard", "Strict"),
-            RuleProfilePreset.entries.map { it.label }
-        )
     }
 
     @Test
@@ -442,7 +436,7 @@ class NullgateViewModelTest {
     }
 
     @Test
-    fun suggestedCatalogAddRemovePresetsAndCustomDeduplication() {
+    fun suggestedCatalogAddRemoveAndCustomDeduplication() {
         val vm = NullgateViewModel(autoStartClock = false)
 
         // Fresh state starts with only OISD Big
@@ -469,26 +463,93 @@ class NullgateViewModelTest {
         vm.addCustomFilterList("Duplicate", "https://EXAMPLE.ORG/custom-hosts.txt/")
         assertEquals(sizeWithCustom, vm.uiState.value.filterLists.size)
 
-        // Applying Standard preset auto-adds HaGeZi Multi Pro and keeps custom list untouched
-        vm.applyStarterProfile(RuleProfilePreset.BALANCED)
-        val enabledBuiltInIds = vm.uiState.value.filterLists
-            .filter { !it.isCustom && it.enabled }
-            .map { it.id }
-            .toSet()
-        assertEquals(RuleProfilePreset.BALANCED.listIds, enabledBuiltInIds)
-        assertTrue(vm.uiState.value.filterLists.first { it.isCustom }.enabled)
-
-        // Applying Strict preset auto-adds HaGeZi Ultimate + Threat Intel
-        vm.applyStarterProfile(RuleProfilePreset.STRICT)
-        val strictBuiltInIds = vm.uiState.value.filterLists
-            .filter { !it.isCustom && it.enabled }
-            .map { it.id }
-            .toSet()
-        assertEquals(RuleProfilePreset.STRICT.listIds, strictBuiltInIds)
-
         // Removing every list leaves clean 0-list state with 0 estimated rules
         vm.uiState.value.filterLists.map { it.id }.forEach { vm.removeFilterList(it) }
         assertTrue(vm.uiState.value.filterLists.isEmpty())
         assertEquals(0L, vm.uiState.value.dbRules)
+    }
+
+    @Test
+    fun syncProgressLifecycle_reportsDownloadCompileReloadAndCompletion() {
+        var syncRequests = 0
+        val vm = NullgateViewModel(
+            onSyncRequested = { syncRequests++ },
+            autoStartClock = false
+        )
+
+        // Adding a suggested list immediately enters optimistic DOWNLOADING state
+        vm.addSuggestedFilterList(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM)
+        assertTrue(vm.uiState.value.syncProgress.isSyncing)
+        assertEquals(SyncStage.DOWNLOADING, vm.uiState.value.syncProgress.stage)
+        assertEquals(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id, vm.uiState.value.syncProgress.activeListId)
+        assertTrue(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id in vm.uiState.value.syncProgress.pendingListIds)
+
+        // WorkManager ENQUEUED/PREPARING preserves optimistic state without flicker
+        vm.onWorkSyncStateChanged(isSyncing = true, stage = SyncStage.PREPARING)
+        assertEquals(SuggestedFilterCatalog.HAGEZI_TIF_MEDIUM.id, vm.uiState.value.syncProgress.activeListId)
+
+        // WorkManager reports live download progress (list 2 of 3)
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.DOWNLOADING,
+            activeListId = 12,
+            activeListName = "HaGeZi Threat Intelligence",
+            completedLists = 1,
+            totalLists = 3
+        )
+        assertEquals("Downloading HaGeZi Threat Intelligence", vm.uiState.value.syncProgress.statusText)
+        assertEquals("2 of 3", vm.uiState.value.syncProgress.detailText)
+        assertNotNull(vm.uiState.value.syncProgress.progress)
+        assertTrue(vm.uiState.value.syncProgress.progress!! in 0.35f..0.50f)
+
+        // WorkManager reports native Rust compilation phase
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.COMPILING,
+            completedLists = 3,
+            totalLists = 3
+        )
+        assertEquals(SyncStage.COMPILING, vm.uiState.value.syncProgress.stage)
+        assertEquals("Building rule index", vm.uiState.value.syncProgress.statusText)
+        assertEquals(0.90f, vm.uiState.value.syncProgress.progress)
+
+        // WorkManager reports live :vpn reload phase
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.RELOADING,
+            completedLists = 3,
+            totalLists = 3
+        )
+        assertEquals(SyncStage.RELOADING, vm.uiState.value.syncProgress.stage)
+        assertEquals(0.96f, vm.uiState.value.syncProgress.progress)
+
+        // Completion clears loading state and updates rules count
+        vm.onWorkSyncStateChanged(
+            isSyncing = false,
+            succeeded = true,
+            compiledRules = 460_175,
+            compiledBytes = 19_500_000L,
+            notifyCompletion = true
+        )
+        assertFalse(vm.uiState.value.syncProgress.isSyncing)
+        assertEquals(460_175L, vm.uiState.value.dbRules)
+        assertEquals("Updated just now", vm.uiState.value.lastSyncLabel)
+        assertEquals("Updated 460,175 domains", vm.uiState.value.transientMessage)
+
+        // Stale WorkInfo replay (notifyCompletion = false) does not re-emit toast
+        vm.consumeTransientMessage()
+        vm.onWorkSyncStateChanged(
+            isSyncing = false,
+            succeeded = true,
+            compiledRules = 460_175,
+            compiledBytes = 19_500_000L,
+            notifyCompletion = false
+        )
+        assertNull(vm.uiState.value.transientMessage)
+
+        // Manual refresh triggers sync callback and sets downloading state immediately
+        vm.triggerFilterSync()
+        assertEquals(1, syncRequests)
+        assertTrue(vm.uiState.value.syncProgress.isSyncing)
     }
 }
