@@ -41,7 +41,7 @@ enum class UpstreamPreset(
         address = "1.1.1.1:443",
         sni = "cloudflare-dns.com",
         dohUrl = "https://cloudflare-dns.com/dns-query",
-        bootstrapIps = listOf("1.1.1.1", "1.0.0.1"),
+        bootstrapIps = listOf("1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"),
         subtitle = "1.1.1.1 · Anycast"
     ),
     QUAD9_DOH(
@@ -51,7 +51,7 @@ enum class UpstreamPreset(
         address = "9.9.9.9:443",
         sni = "dns.quad9.net",
         dohUrl = "https://dns.quad9.net/dns-query",
-        bootstrapIps = listOf("9.9.9.9", "149.112.112.112"),
+        bootstrapIps = listOf("9.9.9.9", "149.112.112.112", "2620:fe::fe"),
         subtitle = "9.9.9.9 · Malware filter"
     ),
     MULLVAD_DOH(
@@ -61,7 +61,7 @@ enum class UpstreamPreset(
         address = "194.242.2.2:443",
         sni = "dns.mullvad.net",
         dohUrl = "https://dns.mullvad.net/dns-query",
-        bootstrapIps = listOf("194.242.2.2"),
+        bootstrapIps = listOf("194.242.2.2", "2a07:e340::2"),
         subtitle = "Zero-log · Sweden"
     ),
     ADGUARD_DOH(
@@ -71,7 +71,7 @@ enum class UpstreamPreset(
         address = "94.140.14.14:443",
         sni = "dns.adguard-dns.com",
         dohUrl = "https://dns.adguard-dns.com/dns-query",
-        bootstrapIps = listOf("94.140.14.14", "94.140.15.15"),
+        bootstrapIps = listOf("94.140.14.14", "94.140.15.15", "2a10:50c0::ad1:ff"),
         subtitle = "94.140.14.14 · Clean"
     ),
     CLOUDFLARE_DOT(
@@ -81,7 +81,7 @@ enum class UpstreamPreset(
         address = "1.1.1.1:853",
         sni = "one.one.one.one",
         dohUrl = "",
-        bootstrapIps = listOf("1.1.1.1", "1.0.0.1"),
+        bootstrapIps = listOf("1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001"),
         subtitle = "TLS 853 · Pooled"
     ),
     QUAD9_DOT(
@@ -91,7 +91,7 @@ enum class UpstreamPreset(
         address = "9.9.9.9:853",
         sni = "dns.quad9.net",
         dohUrl = "",
-        bootstrapIps = listOf("9.9.9.9", "149.112.112.112"),
+        bootstrapIps = listOf("9.9.9.9", "149.112.112.112", "2620:fe::fe"),
         subtitle = "TLS 853 · Swiss"
     ),
     CUSTOM(

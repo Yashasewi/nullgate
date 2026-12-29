@@ -4,10 +4,11 @@
 //! Every outbound socket calls `SocketProtector::protect_fd(fd)` strictly BEFORE `connect()`
 //! so Android `VpnService` never routes upstream DNS packets back into the TUN interface.
 
+use crate::cache::boottime_ns;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde::{Deserialize, Serialize};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Cursor, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::sync::{Arc, OnceLock};
@@ -16,6 +17,9 @@ use std::time::Duration;
 pub const DEFAULT_UDP_POOL_SIZE: usize = 8;
 pub const DEFAULT_SOCKET_ROTATE_QUERIES: u64 = 4096;
 pub const DEFAULT_SOCKET_ROTATE_NS: u64 = 60_000_000_000; // 60s
+/// Proactively retire idle TLS keep-alive sockets before cellular NAT / server idle timeouts
+/// (typically 60–120s) to avoid 2.5s blackholed-write stalls. Reconnects reuse TLS 1.3 tickets.
+pub const MAX_IDLE_TLS_CONN_NS: u64 = 45_000_000_000; // 45s
 
 /// Android `VpnService.protect(fd)` callback abstraction.
 pub trait SocketProtector: Send + Sync {
@@ -205,6 +209,40 @@ pub fn connect_protected_tcp(
     timeout: Duration,
     protector: &dyn SocketProtector,
 ) -> io::Result<TcpStream> {
+    connect_protected_tcp_cancellable(peer, timeout, protector, None)
+}
+
+#[inline]
+fn is_cancel_fd_signaled(cancel_fd: Option<RawFd>) -> bool {
+    let Some(cfd) = cancel_fd else {
+        return false;
+    };
+    if cfd < 0 {
+        return false;
+    }
+    let mut pfd = libc::pollfd {
+        fd: cfd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+    rc > 0 && (pfd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0
+}
+
+/// Open a connected TCP stream with bounded timeout and instant `< 1 ms` `eventfd` cancellation.
+pub fn connect_protected_tcp_cancellable(
+    peer: SocketAddr,
+    timeout: Duration,
+    protector: &dyn SocketProtector,
+    cancel_fd: Option<RawFd>,
+) -> io::Result<TcpStream> {
+    if is_cancel_fd_signaled(cancel_fd) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "TCP connect cancelled",
+        ));
+    }
+
     let domain = match peer {
         SocketAddr::V4(_) => libc::AF_INET,
         SocketAddr::V6(_) => libc::AF_INET6,
@@ -247,13 +285,37 @@ pub fn connect_protected_tcp(
             unsafe { libc::close(fd) };
             return Err(err);
         }
-        let mut pfd = libc::pollfd {
-            fd,
-            events: libc::POLLOUT,
-            revents: 0,
-        };
         let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as libc::c_int;
-        let prc = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+        let prc = if let Some(cfd) = cancel_fd.filter(|&c| c >= 0) {
+            let mut pfds = [
+                libc::pollfd {
+                    fd,
+                    events: libc::POLLOUT,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: cfd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            let r = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
+            if r > 0 && (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+                unsafe { libc::close(fd) };
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "TCP connect cancelled",
+                ));
+            }
+            r
+        } else {
+            let mut pfd = libc::pollfd {
+                fd,
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            unsafe { libc::poll(&mut pfd, 1, timeout_ms) }
+        };
         if prc <= 0 {
             let e = if prc == 0 {
                 io::Error::new(io::ErrorKind::TimedOut, "TCP connect timed out")
@@ -485,7 +547,8 @@ fn read_dns_tcp_frame<R: Read>(r: &mut R) -> io::Result<Vec<u8>> {
 }
 
 /// Shared `rustls` client configurations using `ring` + `webpki-roots` (pure Rust + ring,
-/// clean Android NDK cross-compile with zero CMake/BoringSSL dependencies).
+/// clean Android NDK cross-compile with zero CMake/BoringSSL dependencies) and a shared
+/// 256-entry TLS 1.3 session ticket cache across all worker connections.
 #[allow(deprecated)]
 fn tls_config_dot() -> Arc<ClientConfig> {
     static CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
@@ -493,11 +556,12 @@ fn tls_config_dot() -> Arc<ClientConfig> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let cfg = ClientConfig::builder_with_provider(provider)
+        let mut cfg = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("valid TLS protocol versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
+        cfg.resumption = rustls::client::Resumption::in_memory_sessions(256);
         Arc::new(cfg)
     })
     .clone()
@@ -516,18 +580,155 @@ fn tls_config_doh() -> Arc<ClientConfig> {
             .with_root_certificates(roots)
             .with_no_client_auth();
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        cfg.resumption = rustls::client::Resumption::in_memory_sessions(256);
         Arc::new(cfg)
     })
     .clone()
 }
 
-/// Persistent DNS-over-TLS (RFC 7858) client with automatic connection reuse & reconnect.
+#[inline]
+fn wait_fd_cancellable(
+    fd: RawFd,
+    events: i16,
+    timeout: Duration,
+    cancel_fd: Option<RawFd>,
+) -> io::Result<()> {
+    let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as libc::c_int;
+    let prc = if let Some(cfd) = cancel_fd.filter(|&c| c >= 0) {
+        let mut pfds = [
+            libc::pollfd {
+                fd,
+                events,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: cfd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let r = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
+        if r > 0 && (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "TLS I/O cancelled",
+            ));
+        }
+        r
+    } else {
+        let mut pfd = libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        };
+        unsafe { libc::poll(&mut pfd, 1, timeout_ms) }
+    };
+    if prc == 0 {
+        Err(io::Error::new(io::ErrorKind::TimedOut, "TLS I/O timed out"))
+    } else if prc < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn complete_tls_handshake_cancellable(
+    stream: &mut StreamOwned<ClientConnection, TcpStream>,
+    timeout: Duration,
+    cancel_fd: Option<RawFd>,
+) -> io::Result<()> {
+    while stream.conn.is_handshaking() {
+        let mut ev: i16 = 0;
+        if stream.conn.wants_read() {
+            ev |= libc::POLLIN;
+        }
+        if stream.conn.wants_write() {
+            ev |= libc::POLLOUT;
+        }
+        if ev != 0 {
+            wait_fd_cancellable(stream.sock.as_raw_fd(), ev, timeout, cancel_fd)?;
+        }
+        stream.conn.complete_io(&mut stream.sock)?;
+    }
+    Ok(())
+}
+/// Zero-blocking health check on an idle keep-alive TLS socket before reusing it:
+/// 1. Retires sockets older than `MAX_IDLE_TLS_CONN_NS` (avoids cellular NAT blackholes).
+/// 2. Detects peer TCP FIN/RST or TLS `close_notify` in `< 5 µs` before writing.
+/// 3. Drains post-handshake TLS 1.3 `NewSessionTicket` messages into the shared resumption cache.
+fn is_tls_stream_reusable(
+    stream: &mut StreamOwned<ClientConnection, TcpStream>,
+    last_used_ns: u64,
+    now_ns: u64,
+) -> bool {
+    if now_ns.saturating_sub(last_used_ns) >= MAX_IDLE_TLS_CONN_NS {
+        return false;
+    }
+    let fd = stream.sock.as_raw_fd();
+    for _ in 0..4 {
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLRDHUP,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+        if rc < 0 {
+            return false;
+        }
+        if rc == 0 {
+            return true;
+        }
+        if (pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLRDHUP)) != 0 {
+            return false;
+        }
+        if (pfd.revents & libc::POLLIN) != 0 {
+            let mut peek = [0u8; 1];
+            let n = unsafe {
+                libc::recv(
+                    fd,
+                    peek.as_mut_ptr() as *mut libc::c_void,
+                    1,
+                    libc::MSG_PEEK | libc::MSG_DONTWAIT,
+                )
+            };
+            if n == 0 {
+                // Clean peer TCP FIN
+                return false;
+            }
+            if n < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::WouldBlock {
+                    return true;
+                }
+                return false;
+            }
+            // Kernel recv buffer has TLS record bytes ready (e.g., TLS 1.3 NewSessionTicket or close_notify).
+            match stream.conn.read_tls(&mut stream.sock) {
+                Ok(0) | Err(_) => return false,
+                Ok(_) => match stream.conn.process_new_packets() {
+                    Ok(io_state) => {
+                        if io_state.peer_has_closed() || io_state.plaintext_bytes_to_read() > 0 {
+                            return false;
+                        }
+                    }
+                    Err(_) => return false,
+                },
+            }
+        }
+    }
+    true
+}
+
+/// Persistent DNS-over-TLS (RFC 7858) client with automatic connection reuse, eager warm-up,
+/// single-record writes, and instant stale-socket detection.
 pub struct DotClient {
     targets: Vec<SocketAddr>,
     sni: String,
     timeout: Duration,
     tls_cfg: Arc<ClientConfig>,
     conn: Option<StreamOwned<ClientConnection, TcpStream>>,
+    last_used_ns: u64,
+    tx_buf: Vec<u8>,
     target_idx: usize,
 }
 
@@ -539,39 +740,69 @@ impl DotClient {
             timeout,
             tls_cfg: tls_config_dot(),
             conn: None,
+            last_used_ns: 0,
+            tx_buf: Vec::with_capacity(512),
             target_idx: 0,
         }
     }
 
     pub fn reset(&mut self) {
         self.conn = None;
+        self.last_used_ns = 0;
     }
 
-    fn ensure_connected(&mut self, protector: &dyn SocketProtector) -> io::Result<()> {
-        if self.conn.is_some() {
-            return Ok(());
+    /// Eagerly establish the TCP + TLS 1.3 session in the background so the first cold lookup
+    /// pays only 1 RTT instead of TCP SYN + TLS handshake + DNS query.
+    pub fn warm(&mut self, protector: &dyn SocketProtector, cancel_fd: Option<RawFd>) -> bool {
+        let warm_timeout = self.timeout.min(Duration::from_millis(1800));
+        self.ensure_connected(protector, cancel_fd, warm_timeout)
+            .is_ok()
+    }
+
+    fn ensure_connected(
+        &mut self,
+        protector: &dyn SocketProtector,
+        cancel_fd: Option<RawFd>,
+        connect_timeout: Duration,
+    ) -> io::Result<()> {
+        if let Some(stream) = self.conn.as_mut() {
+            if is_tls_stream_reusable(stream, self.last_used_ns, boottime_ns()) {
+                return Ok(());
+            }
+            self.conn = None;
         }
         let server_name = ServerName::try_from(self.sni.clone())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid DoT SNI"))?;
 
         let mut last_err = io::Error::new(io::ErrorKind::NotConnected, "no DoT targets");
         for attempt in 0..self.targets.len() {
+            if is_cancel_fd_signaled(cancel_fd) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "DoT connect cancelled",
+                ));
+            }
             let idx = (self.target_idx + attempt) % self.targets.len();
             let target = self.targets[idx];
-            match connect_protected_tcp(target, self.timeout, protector) {
+            match connect_protected_tcp_cancellable(target, connect_timeout, protector, cancel_fd) {
                 Ok(tcp) => {
+                    let _ = tcp.set_read_timeout(Some(self.timeout));
+                    let _ = tcp.set_write_timeout(Some(self.timeout));
                     let client = ClientConnection::new(self.tls_cfg.clone(), server_name.clone())
                         .map_err(|e| io::Error::other(format!("rustls init failed: {e}")))?;
                     let mut stream = StreamOwned::new(client, tcp);
-                    // Complete handshake eagerly so connection errors surface cleanly.
-                    while stream.conn.is_handshaking() {
-                        stream.conn.complete_io(&mut stream.sock)?;
-                    }
+                    complete_tls_handshake_cancellable(&mut stream, connect_timeout, cancel_fd)?;
                     self.target_idx = idx;
+                    self.last_used_ns = boottime_ns();
                     self.conn = Some(stream);
                     return Ok(());
                 }
-                Err(e) => last_err = e,
+                Err(e) => {
+                    if e.kind() == io::ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                    last_err = e;
+                }
             }
         }
         Err(last_err)
@@ -583,14 +814,41 @@ impl DotClient {
         wire_query: &[u8],
         protector: &dyn SocketProtector,
     ) -> io::Result<Vec<u8>> {
+        self.exchange_cancellable(wire_query, protector, None)
+    }
+
+    pub fn exchange_cancellable(
+        &mut self,
+        wire_query: &[u8],
+        protector: &dyn SocketProtector,
+        cancel_fd: Option<RawFd>,
+    ) -> io::Result<Vec<u8>> {
+        if wire_query.len() > u16::MAX as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "DNS query exceeds 65535 bytes",
+            ));
+        }
+        self.tx_buf.clear();
+        self.tx_buf
+            .extend_from_slice(&(wire_query.len() as u16).to_be_bytes());
+        self.tx_buf.extend_from_slice(wire_query);
+
         for attempt in 0..2 {
-            self.ensure_connected(protector)?;
+            self.ensure_connected(protector, cancel_fd, self.timeout)?;
             let stream = self.conn.as_mut().unwrap();
-            match write_dns_tcp_frame(stream, wire_query).and_then(|_| read_dns_tcp_frame(stream)) {
-                Ok(resp) => return Ok(resp),
+            let res = stream
+                .write_all(&self.tx_buf)
+                .and_then(|_| stream.flush())
+                .and_then(|_| read_dns_tcp_frame(stream));
+            match res {
+                Ok(resp) => {
+                    self.last_used_ns = boottime_ns();
+                    return Ok(resp);
+                }
                 Err(e) => {
                     self.conn = None;
-                    if attempt == 1 {
+                    if attempt == 1 || e.kind() == io::ErrorKind::Interrupted {
                         return Err(e);
                     }
                 }
@@ -641,6 +899,20 @@ impl ParsedDohUrl {
     }
 }
 
+/// Build an HTTP/1.1 RFC 8484 POST request (`headers + wire_query`) into a single contiguous
+/// buffer so TLS encrypts and transmits the entire query in ONE record and ONE TCP segment.
+fn build_doh_http1_request(buf: &mut Vec<u8>, path: &str, host: &str, wire_query: &[u8]) {
+    buf.clear();
+    let _ = write!(
+        buf,
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/dns-message\r\nAccept: application/dns-message\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+        path,
+        host,
+        wire_query.len()
+    );
+    buf.extend_from_slice(wire_query);
+}
+
 /// Persistent DNS-over-HTTPS (RFC 8484 POST `application/dns-message`) client over
 /// HTTP/1.1 keep-alive + `rustls`/`ring` on a `protect_fd`-protected TCP socket.
 pub struct DohClient {
@@ -651,6 +923,8 @@ pub struct DohClient {
     timeout: Duration,
     tls_cfg: Arc<ClientConfig>,
     conn: Option<StreamOwned<ClientConnection, TcpStream>>,
+    last_used_ns: u64,
+    tx_buf: Vec<u8>,
     target_idx: usize,
 }
 
@@ -675,38 +949,69 @@ impl DohClient {
             timeout,
             tls_cfg: tls_config_doh(),
             conn: None,
+            last_used_ns: 0,
+            tx_buf: Vec::with_capacity(512),
             target_idx: 0,
         }
     }
 
     pub fn reset(&mut self) {
         self.conn = None;
+        self.last_used_ns = 0;
     }
 
-    fn ensure_connected(&mut self, protector: &dyn SocketProtector) -> io::Result<()> {
-        if self.conn.is_some() {
-            return Ok(());
+    /// Eagerly pre-warm the TCP + TLS 1.3 connection so the first cold lookup pays 1 RTT
+    /// instead of TCP SYN + TLS handshake + HTTP POST.
+    pub fn warm(&mut self, protector: &dyn SocketProtector, cancel_fd: Option<RawFd>) -> bool {
+        let warm_timeout = self.timeout.min(Duration::from_millis(1800));
+        self.ensure_connected(protector, cancel_fd, warm_timeout)
+            .is_ok()
+    }
+
+    fn ensure_connected(
+        &mut self,
+        protector: &dyn SocketProtector,
+        cancel_fd: Option<RawFd>,
+        connect_timeout: Duration,
+    ) -> io::Result<()> {
+        if let Some(stream) = self.conn.as_mut() {
+            if is_tls_stream_reusable(stream, self.last_used_ns, boottime_ns()) {
+                return Ok(());
+            }
+            self.conn = None;
         }
         let server_name = ServerName::try_from(self.sni.clone())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid DoH SNI"))?;
 
         let mut last_err = io::Error::new(io::ErrorKind::NotConnected, "no DoH targets");
         for attempt in 0..self.targets.len() {
+            if is_cancel_fd_signaled(cancel_fd) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "DoH connect cancelled",
+                ));
+            }
             let idx = (self.target_idx + attempt) % self.targets.len();
             let target = self.targets[idx];
-            match connect_protected_tcp(target, self.timeout, protector) {
+            match connect_protected_tcp_cancellable(target, connect_timeout, protector, cancel_fd) {
                 Ok(tcp) => {
+                    let _ = tcp.set_read_timeout(Some(self.timeout));
+                    let _ = tcp.set_write_timeout(Some(self.timeout));
                     let client = ClientConnection::new(self.tls_cfg.clone(), server_name.clone())
                         .map_err(|e| io::Error::other(format!("rustls init failed: {e}")))?;
                     let mut stream = StreamOwned::new(client, tcp);
-                    while stream.conn.is_handshaking() {
-                        stream.conn.complete_io(&mut stream.sock)?;
-                    }
+                    complete_tls_handshake_cancellable(&mut stream, connect_timeout, cancel_fd)?;
                     self.target_idx = idx;
+                    self.last_used_ns = boottime_ns();
                     self.conn = Some(stream);
                     return Ok(());
                 }
-                Err(e) => last_err = e,
+                Err(e) => {
+                    if e.kind() == io::ErrorKind::Interrupted {
+                        return Err(e);
+                    }
+                    last_err = e;
+                }
             }
         }
         Err(last_err)
@@ -717,31 +1022,39 @@ impl DohClient {
         wire_query: &[u8],
         protector: &dyn SocketProtector,
     ) -> io::Result<Vec<u8>> {
+        self.exchange_cancellable(wire_query, protector, None)
+    }
+
+    pub fn exchange_cancellable(
+        &mut self,
+        wire_query: &[u8],
+        protector: &dyn SocketProtector,
+        cancel_fd: Option<RawFd>,
+    ) -> io::Result<Vec<u8>> {
+        build_doh_http1_request(&mut self.tx_buf, &self.path, &self.host_header, wire_query);
+
         for attempt in 0..2 {
-            self.ensure_connected(protector)?;
-            let req_header = format!(
-                "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/dns-message\r\nAccept: application/dns-message\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
-                self.path,
-                self.host_header,
-                wire_query.len()
-            );
+            self.ensure_connected(protector, cancel_fd, self.timeout)?;
             let stream = self.conn.as_mut().unwrap();
             let res = stream
-                .write_all(req_header.as_bytes())
-                .and_then(|_| stream.write_all(wire_query))
+                .write_all(&self.tx_buf)
                 .and_then(|_| stream.flush())
                 .and_then(|_| read_http1_dns_response(stream));
 
             match res {
                 Ok((body, keep_alive)) => {
-                    if !keep_alive {
+                    if keep_alive {
+                        self.last_used_ns = boottime_ns();
+                    } else {
                         self.conn = None;
+                        self.last_used_ns = 0;
                     }
                     return Ok(body);
                 }
                 Err(e) => {
                     self.conn = None;
-                    if attempt == 1 {
+                    self.last_used_ns = 0;
+                    if attempt == 1 || e.kind() == io::ErrorKind::Interrupted {
                         return Err(e);
                     }
                 }
@@ -751,24 +1064,30 @@ impl DohClient {
     }
 }
 
-/// Parse an HTTP/1.1 DoH response supporting both `Content-Length` and `Transfer-Encoding: chunked`.
+/// Find the end index (exclusive) of `\r\n\r\n` inside `buf`.
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+}
+
+/// Parse an HTTP/1.1 DoH response using chunked 2 KiB reads (typically 1 single `read()` for
+/// both headers and DNS reply body) supporting `Content-Length` and `Transfer-Encoding: chunked`.
 fn read_http1_dns_response<R: Read>(r: &mut R) -> io::Result<(Vec<u8>, bool)> {
-    let mut header_buf = Vec::with_capacity(512);
-    let mut byte = [0u8; 1];
+    let mut raw = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
     let mut header_end = None;
 
-    while header_buf.len() < 16_384 {
-        let n = r.read(&mut byte)?;
+    while raw.len() < 16_384 {
+        let n = r.read(&mut chunk)?;
         if n == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "EOF reading DoH headers",
             ));
         }
-        header_buf.push(byte[0]);
-        let len = header_buf.len();
-        if len >= 4 && &header_buf[len - 4..len] == b"\r\n\r\n" {
-            header_end = Some(len);
+        let search_from = raw.len().saturating_sub(3);
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(rel_end) = find_header_end(&raw[search_from..]) {
+            header_end = Some(search_from + rel_end);
             break;
         }
     }
@@ -780,7 +1099,7 @@ fn read_http1_dns_response<R: Read>(r: &mut R) -> io::Result<(Vec<u8>, bool)> {
         ));
     };
 
-    let hdr_str = std::str::from_utf8(&header_buf[..hdr_len - 4])
+    let hdr_str = std::str::from_utf8(&raw[..hdr_len - 4])
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-UTF8 DoH headers"))?;
 
     let mut lines = hdr_str.split("\r\n");
@@ -818,8 +1137,11 @@ fn read_http1_dns_response<R: Read>(r: &mut R) -> io::Result<(Vec<u8>, bool)> {
         }
     }
 
+    let body_prefix = &raw[hdr_len..];
+
     let body = if chunked {
-        read_chunked_body(r)?
+        let mut combined = BufReader::with_capacity(2048, Cursor::new(body_prefix).chain(r));
+        read_chunked_body(&mut combined)?
     } else if let Some(cl) = content_length {
         if cl < 12 || cl > 65_535 {
             return Err(io::Error::new(
@@ -827,13 +1149,23 @@ fn read_http1_dns_response<R: Read>(r: &mut R) -> io::Result<(Vec<u8>, bool)> {
                 format!("invalid DoH Content-Length: {cl}"),
             ));
         }
-        let mut buf = vec![0u8; cl];
-        r.read_exact(&mut buf)?;
-        buf
+        if body_prefix.len() >= cl {
+            if body_prefix.len() > cl {
+                keep_alive = false;
+            }
+            body_prefix[..cl].to_vec()
+        } else {
+            let mut buf = vec![0u8; cl];
+            buf[..body_prefix.len()].copy_from_slice(body_prefix);
+            r.read_exact(&mut buf[body_prefix.len()..])?;
+            buf
+        }
     } else {
         keep_alive = false;
-        let mut buf = Vec::new();
-        r.take(65_536).read_to_end(&mut buf)?;
+        let mut buf = Vec::with_capacity(body_prefix.len() + 256);
+        buf.extend_from_slice(body_prefix);
+        let max_remaining = 65_536u64.saturating_sub(buf.len() as u64);
+        r.take(max_remaining).read_to_end(&mut buf)?;
         buf
     };
 
@@ -889,4 +1221,73 @@ fn read_chunked_body<R: Read>(r: &mut R) -> io::Result<Vec<u8>> {
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::time::Instant;
+
+    #[test]
+    fn test_doh_http1_single_buffer_request() {
+        let mut buf = Vec::new();
+        let dns_query = [0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0];
+        build_doh_http1_request(&mut buf, "/dns-query", "cloudflare-dns.com", &dns_query);
+        let text = String::from_utf8_lossy(&buf[..buf.len() - dns_query.len()]);
+        assert!(text.starts_with("POST /dns-query HTTP/1.1\r\n"));
+        assert!(text.contains("Host: cloudflare-dns.com\r\n"));
+        assert!(text.contains("Content-Length: 12\r\n"));
+        assert!(text.contains("Connection: keep-alive\r\n"));
+        assert!(text.ends_with("\r\n\r\n"));
+        assert_eq!(&buf[buf.len() - dns_query.len()..], &dns_query);
+    }
+
+    #[test]
+    fn test_buffered_http1_response_content_length_and_chunked() {
+        let body = [0xab, 0xcd, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 0x01, 0x02];
+        let mut raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/dns-message\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&body);
+
+        // Single-chunk read (headers + body together)
+        let (parsed, keep_alive) = read_http1_dns_response(&mut Cursor::new(&raw)).unwrap();
+        assert!(keep_alive);
+        assert_eq!(parsed, body);
+
+        // Chunked transfer-encoding + Connection: close
+        let mut chunked_raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+        chunked_raw.extend_from_slice(format!("{:x}\r\n", 6).as_bytes());
+        chunked_raw.extend_from_slice(&body[..6]);
+        chunked_raw.extend_from_slice(b"\r\n");
+        chunked_raw.extend_from_slice(format!("{:x}\r\n", body.len() - 6).as_bytes());
+        chunked_raw.extend_from_slice(&body[6..]);
+        chunked_raw.extend_from_slice(b"\r\n0\r\n\r\n");
+
+        let (parsed_chunked, keep_alive_c) =
+            read_http1_dns_response(&mut Cursor::new(&chunked_raw)).unwrap();
+        assert!(!keep_alive_c);
+        assert_eq!(parsed_chunked, body);
+    }
+
+    #[test]
+    fn test_connect_aborts_immediately_when_cancel_fd_signaled() {
+        let efd = unsafe { libc::eventfd(1, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+        assert!(efd >= 0);
+        let start = Instant::now();
+        let peer: SocketAddr = "192.0.2.1:443".parse().unwrap(); // TEST-NET-1
+        let err = connect_protected_tcp_cancellable(
+            peer,
+            Duration::from_secs(5),
+            &NoopProtector,
+            Some(efd),
+        )
+        .unwrap_err();
+        unsafe { libc::close(efd) };
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(start.elapsed() < Duration::from_millis(100));
+    }
 }

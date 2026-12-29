@@ -1,11 +1,13 @@
 package dev.nullgate.app
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -73,6 +75,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            notifyUiPresence(active = true)
+        }
+    }
+
     private val vpnConsentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -80,6 +90,7 @@ class MainActivity : ComponentActivity() {
             lastLocalGateActionAtMs = SystemClock.elapsedRealtime()
             startVpnServiceCommand(NullgateVpnService.ACTION_START)
             viewModel.armGateNow()
+            maybeRequestNotificationPermissionOnce()
         } else {
             viewModel.dismissPreVpnDisclosure()
             viewModel.showMessage("VPN permission declined")
@@ -334,6 +345,22 @@ class MainActivity : ComponentActivity() {
             lastLocalGateActionAtMs = SystemClock.elapsedRealtime()
             startVpnServiceCommand(NullgateVpnService.ACTION_START)
             viewModel.armGateNow()
+            maybeRequestNotificationPermissionOnce()
+        }
+    }
+
+    private fun maybeRequestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val prefs = getSharedPreferences("nullgate_ui_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("notif_permission_prompted", false)) return
+        prefs.edit().putBoolean("notif_permission_prompted", true).apply()
+        runCatching {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

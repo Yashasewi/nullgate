@@ -20,7 +20,7 @@ use crate::upstream::{
 };
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::os::fd::RawFd;
@@ -28,6 +28,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
+
+const ASYNC_WORKER_COUNT: usize = 4;
+const PREWARM_WORKER_COUNT: usize = 2;
+const MAX_PENDING_ASYNC_KEYS: usize = 512;
+const MAX_WAITERS_PER_KEY: usize = 16;
 
 fn default_block_ttl_sec() -> u32 {
     120
@@ -142,7 +147,7 @@ impl EngineConfig {
             sni: self.upstream_sni.clone(),
             doh_url: self.upstream_doh_url.clone(),
             bootstrap_ips: self.upstream_bootstrap_ips.clone(),
-            timeout_ms: 3000,
+            timeout_ms: 2500,
         }
     }
 }
@@ -341,7 +346,8 @@ impl NullgateEngine {
         let completed_async: Arc<Mutex<VecDeque<AsyncUpstreamResult>>> =
             Arc::new(Mutex::new(VecDeque::with_capacity(128)));
         let mut async_workers = spawn_async_workers(
-            2,
+            ASYNC_WORKER_COUNT,
+            PREWARM_WORKER_COUNT,
             upstream_cfg.clone(),
             protector.clone(),
             completed_async.clone(),
@@ -349,6 +355,8 @@ impl NullgateEngine {
         );
 
         let mut in_flight = InFlightTable::new(DEFAULT_MAX_IN_FLIGHT, DEFAULT_QUERY_TIMEOUT_NS);
+        let mut pending_async: HashMap<PendingAsyncKey, Vec<InFlightEntry>> =
+            HashMap::with_capacity(64);
         let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
         let mut pkt_buf = [0u8; 4096];
         let mut dns_out = [0u8; 4096];
@@ -421,10 +429,18 @@ impl NullgateEngine {
                                 send_servfail_to_tun(tun_fd, &entry, &mut dns_out, &mut ip_out);
                             }
                         }
-                        // Respawn async DoT/DoH workers with new config/connections.
+                        for (_, waiters) in pending_async.drain() {
+                            for entry in waiters {
+                                if !entry.is_stale_refresh {
+                                    send_servfail_to_tun(tun_fd, &entry, &mut dns_out, &mut ip_out);
+                                }
+                            }
+                        }
+                        // Respawn async DoT/DoH workers with new config/connections + eager warm-up.
                         async_workers.shutdown();
                         async_workers = spawn_async_workers(
-                            2,
+                            ASYNC_WORKER_COUNT,
+                            PREWARM_WORKER_COUNT,
                             upstream_cfg.clone(),
                             protector.clone(),
                             completed_async.clone(),
@@ -442,15 +458,34 @@ impl NullgateEngine {
                         if res.net_gen != cur_net_gen {
                             continue;
                         }
-                        handle_async_upstream_result(
-                            res,
-                            tun_fd,
-                            now_ns,
-                            &self.cache,
-                            &self.analytics,
-                            &mut dns_out,
-                            &mut ip_out,
-                        );
+                        match res.kind {
+                            AsyncResultKind::Coalesced(key) => {
+                                if let Some(waiters) = pending_async.remove(&key) {
+                                    handle_coalesced_async_result(
+                                        waiters,
+                                        res.reply,
+                                        tun_fd,
+                                        now_ns,
+                                        &self.cache,
+                                        &self.analytics,
+                                        &mut dns_out,
+                                        &mut ip_out,
+                                    );
+                                }
+                            }
+                            AsyncResultKind::Direct(entry) => {
+                                handle_coalesced_async_result(
+                                    vec![entry],
+                                    res.reply,
+                                    tun_fd,
+                                    now_ns,
+                                    &self.cache,
+                                    &self.analytics,
+                                    &mut dns_out,
+                                    &mut ip_out,
+                                );
+                            }
+                        }
                     }
                 } else if token == TOKEN_TUN {
                     // Drain available TUN packets until EAGAIN.
@@ -627,7 +662,7 @@ impl NullgateEngine {
                                         }
                                     }
                                 } else {
-                                    // Async DoT / DoH worker dispatch.
+                                    // Async DoT / DoH worker dispatch with single-flight coalescing.
                                     let q_wire =
                                         udp.payload[12..parsed_q.question_end].to_vec();
                                     let mut qn_arr = [0u8; 256];
@@ -662,11 +697,47 @@ impl NullgateEngine {
                                             uid: -1,
                                             original_query: udp.payload.to_vec(),
                                         };
-                                        let _ = async_workers.send(AsyncUpstreamJob {
-                                            entry,
-                                            net_gen: cur_net_gen,
-                                            force_tcp_fallback: false,
-                                        });
+                                        let pkey = PendingAsyncKey::from_entry(&entry);
+                                        if let Some(waiters) = pending_async.get_mut(&pkey) {
+                                            if waiters.len() < MAX_WAITERS_PER_KEY {
+                                                waiters.push(entry);
+                                            }
+                                        } else if pending_async.len() < MAX_PENDING_ASYNC_KEYS {
+                                            let wire_query = entry.original_query.clone();
+                                            pending_async.insert(pkey.clone(), vec![entry]);
+                                            if async_workers
+                                                .send(AsyncUpstreamJob {
+                                                    kind: AsyncJobKind::Coalesced {
+                                                        key: pkey.clone(),
+                                                        wire_query,
+                                                    },
+                                                    net_gen: cur_net_gen,
+                                                })
+                                                .is_err()
+                                            {
+                                                if let Some(waiters) = pending_async.remove(&pkey) {
+                                                    for w in waiters {
+                                                        if !w.is_stale_refresh {
+                                                            send_servfail_to_tun(
+                                                                tun_fd,
+                                                                &w,
+                                                                &mut dns_out,
+                                                                &mut ip_out,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            // Coalescing map saturated: dispatch direct without losing query
+                                            let _ = async_workers.send(AsyncUpstreamJob {
+                                                kind: AsyncJobKind::Direct {
+                                                    entry,
+                                                    force_tcp_fallback: false,
+                                                },
+                                                net_gen: cur_net_gen,
+                                            });
+                                        }
                                     }
                                 }
                             }
@@ -687,9 +758,11 @@ impl NullgateEngine {
                                                 // If truncated (TC=1), dispatch TCP/53 fallback.
                                                 if is_dns_truncated(reply) {
                                                     let _ = async_workers.send(AsyncUpstreamJob {
-                                                        entry,
+                                                        kind: AsyncJobKind::Direct {
+                                                            entry,
+                                                            force_tcp_fallback: true,
+                                                        },
                                                         net_gen: cur_net_gen,
-                                                        force_tcp_fallback: true,
                                                     });
                                                     continue;
                                                 }
@@ -774,6 +847,45 @@ impl NullgateEngine {
                     }
                 }
 
+                // Sweep expired single-flight DoT/DoH entries (allow up to 5.5s for 2 attempts).
+                if !pending_async.is_empty() {
+                    let expired_keys: Vec<PendingAsyncKey> = pending_async
+                        .iter()
+                        .filter_map(|(k, waiters)| {
+                            let oldest_start = waiters
+                                .first()
+                                .map(|w| w.started_ns)
+                                .unwrap_or(now_ns);
+                            if now_ns.saturating_sub(oldest_start) > 5_500_000_000 {
+                                Some(k.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    for k in expired_keys {
+                        if let Some(waiters) = pending_async.remove(&k) {
+                            for entry in waiters {
+                                if !entry.is_stale_refresh {
+                                    send_servfail_to_tun(tun_fd, &entry, &mut dns_out, &mut ip_out);
+                                    if let Ok(mut st) = self.analytics.lock() {
+                                        let lat_us =
+                                            (now_ns.saturating_sub(entry.started_ns) / 1000) as u32;
+                                        st.record(
+                                            entry.qname_bytes(),
+                                            entry.qtype,
+                                            QueryOutcome::Error,
+                                            None,
+                                            lat_us,
+                                            entry.uid,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if let Some(pool) = udp_pool.as_mut() {
                     if let Some((old_fd, new_fd, idx)) = pool.maybe_rotate(
                         now_ns,
@@ -814,20 +926,57 @@ impl Drop for NullgateEngine {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PendingAsyncKey {
+    qname_lower: Vec<u8>,
+    qtype: u16,
+    qclass: u16,
+    edns_do: bool,
+    cd: bool,
+}
+
+impl PendingAsyncKey {
+    fn from_entry(entry: &InFlightEntry) -> Self {
+        Self {
+            qname_lower: entry.qname_bytes().to_vec(),
+            qtype: entry.qtype,
+            qclass: entry.qclass,
+            edns_do: entry.edns_do,
+            cd: entry.cd,
+        }
+    }
+}
+
+enum AsyncJobKind {
+    Coalesced {
+        key: PendingAsyncKey,
+        wire_query: Vec<u8>,
+    },
+    Direct {
+        entry: InFlightEntry,
+        force_tcp_fallback: bool,
+    },
+}
+
 struct AsyncUpstreamJob {
-    entry: InFlightEntry,
+    kind: AsyncJobKind,
     net_gen: u64,
-    force_tcp_fallback: bool,
+}
+
+enum AsyncResultKind {
+    Coalesced(PendingAsyncKey),
+    Direct(InFlightEntry),
 }
 
 struct AsyncUpstreamResult {
-    entry: InFlightEntry,
+    kind: AsyncResultKind,
     net_gen: u64,
     reply: Option<Vec<u8>>,
 }
 
 struct AsyncWorkerPool {
     tx: Option<mpsc::SyncSender<AsyncUpstreamJob>>,
+    cancel_efd: RawFd,
     handles: Vec<std::thread::JoinHandle<()>>,
 }
 
@@ -841,15 +990,29 @@ impl AsyncWorkerPool {
     }
 
     fn shutdown(&mut self) {
+        if self.cancel_efd >= 0 {
+            signal_eventfd(self.cancel_efd);
+        }
         self.tx.take();
         for h in self.handles.drain(..) {
             let _ = h.join();
         }
+        if self.cancel_efd >= 0 {
+            unsafe { libc::close(self.cancel_efd) };
+            self.cancel_efd = -1;
+        }
+    }
+}
+
+impl Drop for AsyncWorkerPool {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
 fn spawn_async_workers(
     num_workers: usize,
+    prewarm_workers: usize,
     cfg: UpstreamConfig,
     protector: Arc<dyn SocketProtector>,
     completed: Arc<Mutex<VecDeque<AsyncUpstreamResult>>>,
@@ -857,18 +1020,39 @@ fn spawn_async_workers(
 ) -> AsyncWorkerPool {
     let (tx, rx) = mpsc::sync_channel::<AsyncUpstreamJob>(512);
     let rx = Arc::new(Mutex::new(rx));
+    let cancel_efd = create_eventfd().unwrap_or(-1);
+    let cancel_opt = (cancel_efd >= 0).then_some(cancel_efd);
     let mut handles = Vec::with_capacity(num_workers);
 
-    for _ in 0..num_workers {
+    for worker_idx in 0..num_workers {
         let rx = rx.clone();
         let cfg = cfg.clone();
         let protector = protector.clone();
         let completed = completed.clone();
-        let handle = std::thread::spawn(move || {
+        let should_prewarm = worker_idx < prewarm_workers;
+        let builder = std::thread::Builder::new()
+            .name(format!("nullgate-up-{worker_idx}"))
+            .stack_size(256 * 1024);
+
+        let spawn_res = builder.spawn(move || {
             let targets = cfg.resolve_targets();
             let timeout = Duration::from_millis(cfg.timeout_ms.max(500));
             let mut dot = DotClient::new(targets.clone(), cfg.sni.clone(), timeout);
             let mut doh = DohClient::new(targets.clone(), cfg.sni.clone(), &cfg.doh_url, timeout);
+
+            // Eagerly establish TLS 1.3 keep-alive sockets on startup & network handoff so the
+            // first cold DNS lookup pays only 1 RTT instead of TCP SYN + TLS handshake + POST.
+            if should_prewarm {
+                match cfg.protocol {
+                    UpstreamProtocol::Doh => {
+                        let _ = doh.warm(protector.as_ref(), cancel_opt);
+                    }
+                    UpstreamProtocol::Dot => {
+                        let _ = dot.warm(protector.as_ref(), cancel_opt);
+                    }
+                    UpstreamProtocol::Udp => {}
+                }
+            }
 
             loop {
                 let job = {
@@ -877,32 +1061,66 @@ fn spawn_async_workers(
                 };
                 let Ok(job) = job else { break };
 
-                let reply = if job.force_tcp_fallback {
-                    let peer = SocketAddr::new(job.entry.expected_peer.ip(), 53);
-                    exchange_tcp_dns(peer, &job.entry.original_query, timeout, protector.as_ref())
-                        .ok()
-                } else {
-                    match cfg.protocol {
-                        UpstreamProtocol::Dot => {
-                            dot.exchange(&job.entry.original_query, protector.as_ref()).ok()
-                        }
-                        UpstreamProtocol::Doh => {
-                            doh.exchange(&job.entry.original_query, protector.as_ref()).ok()
-                        }
-                        UpstreamProtocol::Udp => exchange_tcp_dns(
-                            targets[0],
-                            &job.entry.original_query,
-                            timeout,
-                            protector.as_ref(),
-                        )
-                        .ok(),
+                let (result_kind, reply) = match job.kind {
+                    AsyncJobKind::Coalesced { key, wire_query } => {
+                        let rep = match cfg.protocol {
+                            UpstreamProtocol::Dot => dot
+                                .exchange_cancellable(&wire_query, protector.as_ref(), cancel_opt)
+                                .ok(),
+                            UpstreamProtocol::Doh => doh
+                                .exchange_cancellable(&wire_query, protector.as_ref(), cancel_opt)
+                                .ok(),
+                            UpstreamProtocol::Udp => exchange_tcp_dns(
+                                targets[0],
+                                &wire_query,
+                                timeout,
+                                protector.as_ref(),
+                            )
+                            .ok(),
+                        };
+                        (AsyncResultKind::Coalesced(key), rep)
+                    }
+                    AsyncJobKind::Direct {
+                        entry,
+                        force_tcp_fallback,
+                    } => {
+                        let rep = if force_tcp_fallback {
+                            let peer = SocketAddr::new(entry.expected_peer.ip(), 53);
+                            exchange_tcp_dns(peer, &entry.original_query, timeout, protector.as_ref())
+                                .ok()
+                        } else {
+                            match cfg.protocol {
+                                UpstreamProtocol::Dot => dot
+                                    .exchange_cancellable(
+                                        &entry.original_query,
+                                        protector.as_ref(),
+                                        cancel_opt,
+                                    )
+                                    .ok(),
+                                UpstreamProtocol::Doh => doh
+                                    .exchange_cancellable(
+                                        &entry.original_query,
+                                        protector.as_ref(),
+                                        cancel_opt,
+                                    )
+                                    .ok(),
+                                UpstreamProtocol::Udp => exchange_tcp_dns(
+                                    targets[0],
+                                    &entry.original_query,
+                                    timeout,
+                                    protector.as_ref(),
+                                )
+                                .ok(),
+                            }
+                        };
+                        (AsyncResultKind::Direct(entry), rep)
                     }
                 };
 
                 {
                     let mut q = completed.lock().unwrap();
                     q.push_back(AsyncUpstreamResult {
-                        entry: job.entry,
+                        kind: result_kind,
                         net_gen: job.net_gen,
                         reply,
                     });
@@ -910,17 +1128,21 @@ fn spawn_async_workers(
                 signal_eventfd(cmd_efd);
             }
         });
-        handles.push(handle);
+        if let Ok(handle) = spawn_res {
+            handles.push(handle);
+        }
     }
 
     AsyncWorkerPool {
         tx: Some(tx),
+        cancel_efd,
         handles,
     }
 }
 
-fn handle_async_upstream_result(
-    res: AsyncUpstreamResult,
+fn handle_coalesced_async_result(
+    waiters: Vec<InFlightEntry>,
+    reply: Option<Vec<u8>>,
     tun_fd: RawFd,
     now_ns: u64,
     cache: &Mutex<DnsCache>,
@@ -928,65 +1150,72 @@ fn handle_async_upstream_result(
     dns_out: &mut [u8],
     ip_out: &mut [u8],
 ) {
-    let entry = res.entry;
-    if let Some(mut reply) = res.reply {
+    let Some(first) = waiters.first() else {
+        return;
+    };
+
+    if let Some(mut reply) = reply {
         if validate_dns_reply(
             &reply,
-            entry.client_txid,
-            entry.question_wire_bytes(),
-            entry.qtype,
-            entry.qclass,
+            first.client_txid,
+            first.question_wire_bytes(),
+            first.qtype,
+            first.qclass,
         ) {
             let ckey = CacheKey {
-                qname_lower: entry.qname_bytes(),
-                qtype: entry.qtype,
-                qclass: entry.qclass,
-                edns_do: entry.edns_do,
-                cd: entry.cd,
+                qname_lower: first.qname_bytes(),
+                qtype: first.qtype,
+                qclass: first.qclass,
+                edns_do: first.edns_do,
+                cd: first.cd,
             };
             if let Ok(mut c) = cache.lock() {
                 c.insert(&ckey, &reply, now_ns);
             }
-            if !entry.is_stale_refresh {
-                reply[0..2].copy_from_slice(&entry.client_txid.to_be_bytes());
-                if let Some(pkt_len) = build_udp_ip_response(
-                    entry.client_src_ip,
-                    entry.client_dst_ip,
-                    entry.client_src_port,
-                    entry.client_dst_port,
-                    &reply,
-                    ip_out,
-                ) {
-                    write_tun(tun_fd, &ip_out[..pkt_len]);
-                }
-                let lat_us = (now_ns.saturating_sub(entry.started_ns) / 1000) as u32;
-                if let Ok(mut st) = analytics.lock() {
-                    st.record(
-                        entry.qname_bytes(),
-                        entry.qtype,
-                        QueryOutcome::Allowed,
-                        None,
-                        lat_us,
-                        entry.uid,
-                    );
+            for entry in waiters {
+                if !entry.is_stale_refresh {
+                    reply[0..2].copy_from_slice(&entry.client_txid.to_be_bytes());
+                    if let Some(pkt_len) = build_udp_ip_response(
+                        entry.client_src_ip,
+                        entry.client_dst_ip,
+                        entry.client_src_port,
+                        entry.client_dst_port,
+                        &reply,
+                        ip_out,
+                    ) {
+                        write_tun(tun_fd, &ip_out[..pkt_len]);
+                    }
+                    let lat_us = (now_ns.saturating_sub(entry.started_ns) / 1000) as u32;
+                    if let Ok(mut st) = analytics.lock() {
+                        st.record(
+                            entry.qname_bytes(),
+                            entry.qtype,
+                            QueryOutcome::Allowed,
+                            None,
+                            lat_us,
+                            entry.uid,
+                        );
+                    }
                 }
             }
             return;
         }
     }
 
-    if !entry.is_stale_refresh {
-        send_servfail_to_tun(tun_fd, &entry, dns_out, ip_out);
-        let lat_us = (now_ns.saturating_sub(entry.started_ns) / 1000) as u32;
-        if let Ok(mut st) = analytics.lock() {
-            st.record(
-                entry.qname_bytes(),
-                entry.qtype,
-                QueryOutcome::Error,
-                None,
-                lat_us,
-                entry.uid,
-            );
+    for entry in waiters {
+        if !entry.is_stale_refresh {
+            send_servfail_to_tun(tun_fd, &entry, dns_out, ip_out);
+            let lat_us = (now_ns.saturating_sub(entry.started_ns) / 1000) as u32;
+            if let Ok(mut st) = analytics.lock() {
+                st.record(
+                    entry.qname_bytes(),
+                    entry.qtype,
+                    QueryOutcome::Error,
+                    None,
+                    lat_us,
+                    entry.uid,
+                );
+            }
         }
     }
 }
