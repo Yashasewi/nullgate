@@ -126,6 +126,8 @@ fun SettingsScreen(
     onOpenApps: () -> Unit,
     onDomainTestInputChanged: (String) -> Unit,
     onRunDomainTest: () -> Unit,
+    onExportBackupFile: () -> Unit = {},
+    onImportBackupFile: () -> Unit = {},
     onExportConfig: () -> Unit,
     onImportConfig: (String) -> Boolean,
     onCopyDiagnostics: () -> Unit,
@@ -620,11 +622,17 @@ fun SettingsScreen(
 
                     CalmHairline(modifier = Modifier.padding(vertical = 16.dp))
 
-                    // Backup & diagnostics (with real inline Import JSON input)
+                    // Backup & diagnostics (SAF .json file backup + clipboard JSON fallback)
                     Text(
                         text = "Backup and diagnostics",
                         style = NullgateTextStyles.SectionTitle,
                         color = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Includes settings, filter lists, and custom rules",
+                        style = NullgateTextStyles.Caption,
+                        color = colors.textMuted
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
@@ -632,8 +640,8 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CalmPillButton(
-                            text = "Export JSON",
-                            onClick = onExportConfig,
+                            text = "Save backup",
+                            onClick = onExportBackupFile,
                             containerColor = colors.surfaceSubtle,
                             borderColor = colors.divider,
                             contentColor = colors.textPrimary,
@@ -643,11 +651,8 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         )
                         CalmPillButton(
-                            text = if (showImportForm) "Close import" else "Import JSON",
-                            onClick = {
-                                showImportForm = !showImportForm
-                                importError = null
-                            },
+                            text = "Restore file",
+                            onClick = onImportBackupFile,
                             containerColor = colors.surfaceSubtle,
                             borderColor = colors.divider,
                             contentColor = colors.textPrimary,
@@ -658,11 +663,53 @@ fun SettingsScreen(
                         )
                     }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .offset(x = (-8).dp)
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button, onClick = onExportConfig)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = "Copy JSON",
+                                style = NullgateTextStyles.ButtonSmall,
+                                color = colors.textSecondary
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .offset(x = 8.dp)
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button) {
+                                    showImportForm = !showImportForm
+                                    importError = null
+                                }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Text(
+                                text = if (showImportForm) "Close paste" else "Paste JSON",
+                                style = NullgateTextStyles.ButtonSmall,
+                                color = if (showImportForm) colors.textPrimary else colors.textSecondary
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(visible = showImportForm) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp),
+                                .padding(top = 6.dp, bottom = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             SettingsTextField(
@@ -671,8 +718,8 @@ fun SettingsScreen(
                                     importJsonInput = it
                                     importError = null
                                 },
-                                placeholder = "Paste Nullgate JSON config",
-                                description = "Import config JSON",
+                                placeholder = "Paste Nullgate backup JSON",
+                                description = "Import backup JSON",
                                 singleLine = false,
                                 minHeight = 88.dp
                             )
@@ -684,7 +731,7 @@ fun SettingsScreen(
                                 )
                             }
                             CalmPillButton(
-                                text = "Apply import",
+                                text = "Apply backup",
                                 onClick = {
                                     val trimmed = importJsonInput.trim()
                                     if (trimmed.isEmpty()) {
@@ -695,7 +742,7 @@ fun SettingsScreen(
                                         showImportForm = false
                                         focusManager.clearFocus()
                                     } else {
-                                        importError = "That does not look like a valid Nullgate JSON config."
+                                        importError = "That does not look like a valid Nullgate backup."
                                     }
                                 },
                                 containerColor = colors.surfaceElevated,
@@ -708,7 +755,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     CalmPillButton(
                         text = "Copy redacted diagnostics",
