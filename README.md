@@ -1,6 +1,6 @@
 # Nullgate
 
-**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine, kernel-level per-app split tunneling, and a calm minimal Jetpack Compose UI (`v0.3.0-beta`).**
+**Ultra-low-memory, low-battery, on-device Android DNS blocker powered by a clean-room Rust `.ngdb` mmap engine, kernel-level per-app split tunneling, and a calm minimal Jetpack Compose UI (`v0.4.0-beta`).**
 
 Nullgate filters ads, trackers, and telemetry locally on your Android device using a DNS-only `VpnService` — **zero cloud servers, zero telemetry, zero remote logs, and zero root required.**
 
@@ -36,21 +36,23 @@ Nullgate splits filtering and presentation into two strictly isolated processes:
    - **Real per-app split tunneling (zero extra `:vpn` overhead):** Enforces per-app rules directly in Android's kernel routing table via `VpnService.Builder.addDisallowedApplication()` / `addAllowedApplication()` while remaining 100% DNS-only. Supports independent **`All except`** (bypass) and **`Only selected`** (allowlist) rule sets, always excludes `dev.nullgate.app`, syncs cleanly across processes via atomic config snapshots, and applies rule changes live via warm-engine `tun0` rebuild (`ACTION_REBUILD_TUN`) without tearing down `.ngdb` mmap or the DNS cache.
    - **Encrypted upstreams & Android 15/16 readiness:** Built-in DNS-over-HTTPS (RFC 8484) and DNS-over-TLS (RFC 7858) via `rustls` + `ring`, TCP/53 fallback, fast TCP/853 DoT `RST` so apps never stall, and `0x4000` (16 KiB) ELF page alignment for modern Android 15/16 devices.
 
-2. **Isolated Calm Minimal UI (`android/`, Kotlin + Jetpack Compose, `v0.3.0-beta`):**
+2. **Isolated Calm Minimal UI (`android/`, Kotlin + Jetpack Compose, `v0.4.0-beta`):**
    - Runs in a **separate OS process** from `:vpn` so closing the UI reclaims 100% of UI memory (including the bounded `LruCache(64)` app-icon cache) while protection continues silently in the background.
-   - Built with pure Jetpack Compose Canvas vector geometry (zero Lottie, zero GPU blur shaders, zero 60fps idle animations): Quiet Obsidian (`#121218`) & Paper Mist (`#FAFAFC`) canvases, `0.5.dp` hairlines, **DM Sans** typography with tabular numerals (`tnum`), WCAG AA contrast, 4 bottom tabs (`Home`, `Activity`, `Lists`, `Settings`), dedicated `Today's summary` and `Apps` screens, central 144 dp Shield Power Dial, 1-tap `Pause for 15 min`, 1-tap `Allow` / `Block` + Undo, optional activity-log pause & instant clear, per-list sync freshness & inline retry, and plain-English Android Private DNS & captive-portal recovery.
+   - Built with pure Jetpack Compose Canvas vector geometry (zero Lottie, zero GPU blur shaders, zero 60fps idle animations): Quiet Obsidian (`#121218`) & Paper Mist (`#FAFAFC`) canvases, `0.5.dp` hairlines, **DM Sans** typography with tabular numerals (`tnum`), WCAG AA contrast, 4 bottom tabs (`Home`, `Activity`, `Lists`, `Settings`), dedicated `Today's summary` and `Apps` screens, central 144 dp Shield Power Dial, 1-tap `Pause for 15 min`, 1-tap `Allow` / `Block` + Undo, optional activity-log pause & instant clear, parallel filter list sync with live byte progress & configurable cadence (`Daily`, `3 days`, `Weekly` + Wi-Fi-only toggle), full portable `.json` backup & restore via SAF (zero query history), and plain-English Android Private DNS & captive-portal recovery.
 
 ---
 
 ## Download & Verify
 
-Pre-built, R8-minified, signed Android APKs are published automatically on [GitHub Releases](https://github.com/Yashasewi/nullgate/releases/latest) (compatible with **[Obtainium](https://github.com/ImranR98/Obtainium)** and prepared with **F-Droid** reproducible-build metadata under `fastlane/metadata/android/`):
+Pre-built, R8-minified, signed Android APKs are published automatically on [GitHub Releases](https://github.com/Yashasewi/nullgate/releases/latest) (prepared with **F-Droid** / **IzzyOnDroid** Fastlane metadata under `fastlane/metadata/android/`):
 
-- **`nullgate-*-arm64-v8a.apk`** *(Recommended for modern Android phones)* — smallest download, 16 KiB ELF-aligned for Android 15/16.
-- **`nullgate-*-universal.apk`** — supports both `arm64-v8a` and `x86_64`.
+[![Get it on Obtainium](https://img.shields.io/badge/Get_it_on-Obtainium-2AE0B0?style=flat-square&labelColor=121218)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.nullgate.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FYashasewi%2Fnullgate%22%2C%22author%22%3A%22Yashasewi%22%2C%22name%22%3A%22Nullgate%22%2C%22additionalSettings%22%3A%22%7B%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22fallbackToOlderReleases%5C%22%3Atrue%7D%22%7D)
+
+- **`nullgate-*-arm64-v8a.apk`** *(Recommended for modern Android phones)* — smallest download (`3.45 MiB`), 16 KiB ELF-aligned for Android 15/16.
+- **`nullgate-*-universal.apk`** — supports both `arm64-v8a` and `x86_64` (`5.71 MiB`).
 - **`SHA256SUMS.txt`** — SHA-256 checksums for every published APK.
 
-**Install & auto-update via Obtainium:** add `https://github.com/Yashasewi/nullgate` in Obtainium and filter APK assets with `arm64-v8a\.apk$` (or `universal\.apk$`). All APKs omit Google Play's encrypted `dependenciesInfo` signing block (`includeInApk = false`) for clean F-Droid verification.
+**Install & auto-update via Obtainium:** tap the badge above for one-click setup with automatic architecture matching, or manually add `https://github.com/Yashasewi/nullgate` with `arm64-v8a\.apk$` (or `universal\.apk$`). All APKs omit Google Play's encrypted `dependenciesInfo` signing block (`includeInApk = false`) for clean F-Droid verification — see **[docs/DISTRIBUTION.md](docs/DISTRIBUTION.md)** for the F-Droid build recipe, IzzyOnDroid inclusion details, Obtainium JSON import, and release verification checklist.
 
 **Official Release Signing Certificate (SHA-256):**
 ```text
@@ -122,8 +124,9 @@ nullgate/
 └── docs/
     ├── BENCHMARKS.md           # Full benchmark tables, strace syscall audit & security tests
     ├── DESIGN_SYSTEM.md        # Calm minimal visual tokens, typography & accessibility spec
+    ├── DISTRIBUTION.md         # F-Droid recipe, IzzyOnDroid, Obtainium JSON & launch kit
     ├── JNI_CONTRACT.md         # Exact Kotlin ↔ Rust JNI ABI specification
-    └── screenshots/            # High-res rendered UI screenshots (8 screens)
+    └── screenshots/            # High-res rendered UI screenshots (12 screens)
 ```
 
 ---
@@ -134,7 +137,7 @@ nullgate/
 - **Rust** (`rustup target add aarch64-linux-android x86_64-linux-android`)
 - **Android SDK** (API 36) + **Android NDK r27+** + **JDK 17**
 
-### 1. Run Rust unit & security regression tests (13 tests)
+### 1. Run Rust unit & security regression tests (17 tests)
 ```bash
 cd rust
 cargo test --workspace
@@ -145,7 +148,7 @@ cargo test --workspace
 ./scripts/build-native.sh "arm64-v8a x86_64"
 ```
 
-### 3. Run Android unit/Compose tests (50 tests) & build R8 Release APKs
+### 3. Run Android unit/Compose tests (57 tests) & build R8 Release APKs
 ```bash
 cd android
 ./gradlew testDebugUnitTest assembleRelease

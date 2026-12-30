@@ -1,5 +1,5 @@
 Nullgate v0.3.0-beta:
-• Redesigned calm open-canvas Lists screen with curated Suggested lists, live download progress, per-list domain count & sync freshness, and inline Retry on failed downloads.
+• Redesigned calm Lists screen with Suggested lists, live download progress, domain counts, sync freshness, and inline Retry.
 • Clear activity log button and Settings toggle to pause/resume on-device domain logging.
-• Hardened Wi-Fi/5G network handoffs, captive-portal sign-in notice, lockscreen-safe Quick Settings tile, and post-update VPN auto-recovery.
+• Hardened Wi-Fi/5G handoffs, captive-portal sign-in notice, lockscreen-safe Quick Settings tile, and post-update VPN recovery.
 • Targets Android 16 (SDK 36) with F-Droid & Obtainium reproducible build metadata.
