@@ -997,4 +997,33 @@ class NullgateViewModelTest {
         assertEquals("3h ago", formatRelativeTimeCompact(now - 3L * 3_600_000L, nowMs = now))
         assertEquals("2d ago", formatRelativeTimeCompact(now - 2L * 86_400_000L, nowMs = now))
     }
+
+    @Test
+    fun concurrentDownloads_omitContradictoryOneOfNStepLabel() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.DOWNLOADING,
+            activeListId = 1,
+            activeListIds = setOf(1, 2),
+            activeDownloadsCount = 2,
+            completedLists = 0,
+            totalLists = 2,
+            downloadedBytes = 0L
+        )
+        assertEquals("Downloading 2 lists", vm.uiState.value.syncProgress.statusText)
+        assertEquals("", vm.uiState.value.syncProgress.detailText)
+
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.DOWNLOADING,
+            activeListId = 2,
+            activeListIds = setOf(2, 3),
+            activeDownloadsCount = 2,
+            completedLists = 1,
+            totalLists = 3,
+            downloadedBytes = 0L
+        )
+        assertEquals("1 of 3 done", vm.uiState.value.syncProgress.detailText)
+    }
 }

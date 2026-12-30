@@ -1,6 +1,8 @@
 package dev.nullgate.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,13 +29,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -180,18 +186,30 @@ fun SettingsScreen(
         wasAdvancedExpanded = isAdvancedExpanded
     }
 
-    LazyColumn(
-        state = listState,
+    val canScrollBackward by remember(listState) {
+        derivedStateOf { listState.canScrollBackward }
+    }
+    val topScrimAlpha by animateFloatAsState(
+        targetValue = if (canScrollBackward) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "SettingsTopScrim"
+    )
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.canvas),
-        contentPadding = PaddingValues(
-            start = NullgateSpacing.Lg,
-            end = NullgateSpacing.Lg,
-            top = 0.dp,
-            bottom = 44.dp
-        )
+            .background(colors.canvas)
     ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = NullgateSpacing.Lg,
+                end = NullgateSpacing.Lg,
+                top = 0.dp,
+                bottom = 56.dp
+            )
+        ) {
         item {
             CalmTabHeader(
                 title = "Settings",
@@ -677,49 +695,66 @@ fun SettingsScreen(
                         )
                     }
 
+                    Spacer(modifier = Modifier.height(NullgateSpacing.Sm))
+                    CalmHairline()
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = NullgateSpacing.Xxs),
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clickable(role = Role.Button, onClick = onExportConfig)
+                            .padding(vertical = NullgateSpacing.Sm),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
+                        Text(
+                            text = "Copy JSON",
+                            style = NullgateTextStyles.RowTitle,
+                            color = colors.textPrimary,
                             modifier = Modifier
-                                .offset(x = (-8).dp)
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(NullgateRadii.ActionShape)
-                                .clickable(role = Role.Button, onClick = onExportConfig)
-                                .padding(horizontal = NullgateSpacing.Xs),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = "Copy JSON",
-                                style = NullgateTextStyles.ButtonSmall,
-                                color = colors.textSecondary
-                            )
-                        }
-                        Box(
+                                .weight(1f)
+                                .padding(end = NullgateSpacing.Sm)
+                        )
+                        Text(
+                            text = "Clipboard",
+                            style = NullgateTextStyles.Caption,
+                            color = colors.textMuted
+                        )
+                    }
+
+                    CalmHairline()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .semantics {
+                                stateDescription = if (showImportForm) "Expanded" else "Collapsed"
+                            }
+                            .clickable(role = Role.Button) {
+                                showImportForm = !showImportForm
+                                importError = null
+                            }
+                            .padding(vertical = NullgateSpacing.Sm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Paste JSON",
+                            style = NullgateTextStyles.RowTitle,
+                            color = colors.textPrimary,
                             modifier = Modifier
-                                .offset(x = 8.dp)
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(NullgateRadii.ActionShape)
-                                .clickable(role = Role.Button) {
-                                    showImportForm = !showImportForm
-                                    importError = null
-                                }
-                                .padding(horizontal = NullgateSpacing.Xs),
-                            contentAlignment = Alignment.CenterEnd
-                        ) {
-                            Text(
-                                text = if (showImportForm) "Cancel" else "Paste JSON",
-                                style = NullgateTextStyles.ButtonSmall,
-                                color = if (showImportForm) colors.textPrimary else colors.textSecondary
-                            )
-                        }
+                                .weight(1f)
+                                .padding(end = NullgateSpacing.Sm)
+                        )
+                        DisclosureChevronIcon(
+                            expanded = showImportForm,
+                            tint = colors.textSecondary
+                        )
                     }
 
                     AnimatedVisibility(visible = showImportForm) {
+                        val canApplyBackup = importJsonInput.isNotBlank()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -762,8 +797,8 @@ fun SettingsScreen(
                                         importError = "That does not look like a valid Nullgate backup."
                                     }
                                 },
-                                containerColor = colors.violet,
-                                contentColor = colors.onViolet,
+                                containerColor = if (canApplyBackup) colors.violet else colors.surfaceSubtle,
+                                contentColor = if (canApplyBackup) colors.onViolet else colors.textMuted,
                                 height = 48.dp,
                                 modifier = Modifier.fillMaxWidth(),
                                 textStyle = NullgateTextStyles.ButtonSmall
@@ -833,6 +868,34 @@ fun SettingsScreen(
                 }
             }
         }
+        }
+
+        if (topScrimAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .alpha(topScrimAlpha)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(colors.canvas, Color.Transparent)
+                        )
+                    )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, colors.canvas)
+                    )
+                )
+        )
     }
 }
 

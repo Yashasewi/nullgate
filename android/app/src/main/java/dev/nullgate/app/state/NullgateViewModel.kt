@@ -311,7 +311,12 @@ class NullgateViewModel(
                         }
                         val cleanName = activeListName?.takeIf { it.isNotBlank() }
                         val stepIndex = (completedLists + 1).coerceAtMost(totalLists.coerceAtLeast(1))
-                        val stepPart = if (totalLists > 1) "$stepIndex of $totalLists" else ""
+                        val stepPart = when {
+                            totalLists <= 1 -> ""
+                            effectiveActiveCount > 1 && completedLists > 0 -> "$completedLists of $totalLists done"
+                            effectiveActiveCount > 1 -> ""
+                            else -> "$stepIndex of $totalLists"
+                        }
                         val bytesPart = if (downloadedBytes >= 1_024L) {
                             SampleTelemetry.formatBytes(downloadedBytes)
                         } else {
@@ -1241,7 +1246,7 @@ class NullgateViewModel(
                             firstList != null -> "Downloading ${firstList.name}"
                             else -> "Updating rules"
                         },
-                        detailText = if (enabledLists.size > 1) {
+                        detailText = if (enabledLists.size > 1 && initialActiveLists.size <= 1) {
                             "1 of ${enabledLists.size}"
                         } else {
                             ""

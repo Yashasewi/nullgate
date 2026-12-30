@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -258,21 +259,38 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.height(NullgateSpacing.Xs))
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Sm),
+                                modifier = Modifier
+                                    .widthIn(max = 312.dp)
+                                    .fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                QuietHomeTextAction(
-                                    text = "1 hour",
-                                    onClick = { onPauseDurationSelected(60) }
-                                )
-                                QuietHomeTextAction(
-                                    text = "Until restart",
-                                    onClick = { onPauseDurationSelected(0) }
-                                )
-                                QuietHomeTextAction(
-                                    text = "Turn off",
-                                    onClick = onSelectOff
-                                )
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    QuietHomeTextAction(
+                                        text = "1 hour",
+                                        onClick = { onPauseDurationSelected(60) }
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.weight(1.15f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    QuietHomeTextAction(
+                                        text = "Until restart",
+                                        onClick = { onPauseDurationSelected(0) }
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    QuietHomeTextAction(
+                                        text = "Turn off",
+                                        onClick = onSelectOff
+                                    )
+                                }
                             }
                         }
                     }
@@ -365,6 +383,8 @@ fun HomeScreen(
                         onClick = onOpenBatterySettings,
                         onDismiss = onDismissBatteryBanner
                     )
+                    Spacer(modifier = Modifier.height(NullgateSpacing.Sm))
+                    CalmHairline()
                     Spacer(modifier = Modifier.height(NullgateSpacing.Md))
                 } else {
                     CalmHairline()

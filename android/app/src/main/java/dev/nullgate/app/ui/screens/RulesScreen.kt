@@ -73,6 +73,7 @@ import dev.nullgate.app.state.SyncStage
 import dev.nullgate.app.ui.components.CalmFilterChip
 import dev.nullgate.app.ui.components.CalmHairline
 import dev.nullgate.app.ui.components.CalmLoadingSpinner
+import dev.nullgate.app.ui.components.CalmSegmentedControl
 import dev.nullgate.app.ui.components.CalmPillButton
 import dev.nullgate.app.ui.components.CalmProgressBar
 import dev.nullgate.app.ui.components.CalmSwitch
@@ -374,24 +375,33 @@ fun RulesScreen(
                             modifier = Modifier.padding(vertical = NullgateSpacing.Sm)
                         )
                     } else {
+                        var expandedListId by remember { mutableStateOf<Int?>(null) }
                         state.filterLists.forEachIndexed { idx, list ->
                             key(list.id) {
                                 if (idx > 0) {
                                     CalmHairline()
                                 }
                                 val isDownloadingThis = !isInitialDownload && sync.isSyncing &&
-                                    (list.id in sync.activeListIds ||
-                                        sync.activeListId == list.id ||
-                                        (list.id in sync.pendingListIds && list.lastSyncedMs == 0L))
-                                val hasListError = !isDownloadingThis && !sync.isSyncing &&
+                                    (list.id in sync.activeListIds || sync.activeListId == list.id)
+                                val isQueuedThis = !isDownloadingThis && !isInitialDownload &&
+                                    sync.isSyncing && list.id in sync.pendingListIds
+                                val hasListError = !isDownloadingThis && !isQueuedThis && !sync.isSyncing &&
                                     list.enabled && list.id in sync.failedListIds
 
                                 YourFilterListRow(
                                     list = list,
                                     isDownloading = isDownloadingThis,
+                                    isQueued = isQueuedThis,
                                     hasError = hasListError,
+                                    expanded = expandedListId == list.id,
+                                    onToggleExpand = {
+                                        expandedListId = if (expandedListId == list.id) null else list.id
+                                    },
                                     onToggle = { onToggleFilterList(list.id) },
-                                    onRemove = { onRemoveFilterList(list.id) },
+                                    onRemove = {
+                                        if (expandedListId == list.id) expandedListId = null
+                                        onRemoveFilterList(list.id)
+                                    },
                                     onRetry = onSyncNow
                                 )
                             }
@@ -446,6 +456,8 @@ fun RulesScreen(
                     }
 
                     AnimatedVisibility(visible = isCustomRulesExpanded) {
+                        var newRuleAction by remember { mutableStateOf("deny") }
+                        val canAddRule = newRuleDomain.isNotBlank()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -479,31 +491,18 @@ fun RulesScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
+                                horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CalmPillButton(
-                                    text = "Block",
-                                    onClick = {
-                                        val trimmed = newRuleDomain.trim()
-                                        val isWildcard = trimmed.startsWith("*.")
-                                        val bare = trimmed.removePrefix("*.")
-                                        if (bare.isEmpty() || !bare.contains('.')) {
-                                            ruleError = "Enter a valid domain like example.com or *.tracker.com."
-                                        } else {
-                                            onAddCustomRule(trimmed, "deny", isWildcard)
-                                            newRuleDomain = ""
-                                            ruleError = null
-                                            focusManager.clearFocus()
-                                        }
-                                    },
-                                    containerColor = colors.surfaceSubtle,
-                                    contentColor = colors.coral,
-                                    height = 48.dp,
-                                    textStyle = NullgateTextStyles.ButtonSmall,
+                                CalmSegmentedControl(
+                                    options = listOf("deny", "allow"),
+                                    selected = newRuleAction,
+                                    labelFor = { if (it == "deny") "Block" else "Allow" },
+                                    onSelect = { newRuleAction = it },
                                     modifier = Modifier.weight(1f)
                                 )
                                 CalmPillButton(
-                                    text = "Allow",
+                                    text = "Add rule",
                                     onClick = {
                                         val trimmed = newRuleDomain.trim()
                                         val isWildcard = trimmed.startsWith("*.")
@@ -511,17 +510,17 @@ fun RulesScreen(
                                         if (bare.isEmpty() || !bare.contains('.')) {
                                             ruleError = "Enter a valid domain like example.com or *.tracker.com."
                                         } else {
-                                            onAddCustomRule(trimmed, "allow", isWildcard)
+                                            onAddCustomRule(trimmed, newRuleAction, isWildcard)
                                             newRuleDomain = ""
                                             ruleError = null
                                             focusManager.clearFocus()
                                         }
                                     },
-                                    containerColor = colors.surfaceSubtle,
-                                    contentColor = colors.emerald,
+                                    containerColor = if (canAddRule) colors.surfaceElevated else colors.surfaceSubtle,
+                                    contentColor = if (canAddRule) colors.textPrimary else colors.textMuted,
                                     height = 48.dp,
-                                    textStyle = NullgateTextStyles.ButtonSmall,
-                                    modifier = Modifier.weight(1f)
+                                    horizontalPadding = 20.dp,
+                                    textStyle = NullgateTextStyles.ButtonSmall
                                 )
                             }
 
@@ -780,8 +779,10 @@ private fun SyncProgressStrip(
     }
     val rightLabel = sync.detailText.ifBlank {
         when {
-            sync.stage == SyncStage.DOWNLOADING && sync.totalLists > 1 ->
+            sync.stage == SyncStage.DOWNLOADING && sync.totalLists > 1 && sync.activeDownloadsCount <= 1 ->
                 "${(sync.completedLists + 1).coerceAtMost(sync.totalLists)} of ${sync.totalLists}"
+            sync.stage == SyncStage.DOWNLOADING && sync.totalLists > 1 && sync.completedLists > 0 ->
+                "${sync.completedLists} of ${sync.totalLists} done"
             else -> ""
         }
     }
@@ -874,40 +875,44 @@ private fun InitialDownloadState(
 private fun YourFilterListRow(
     list: FilterListEntity,
     isDownloading: Boolean,
+    isQueued: Boolean = false,
     hasError: Boolean = false,
+    expanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
     onToggle: () -> Unit,
     onRemove: () -> Unit,
     onRetry: () -> Unit = {}
 ) {
     val colors = NullgateTheme.colors
-    val hasSyncedMetadata = !isDownloading && !hasError && list.enabled &&
+    val hasSyncedMetadata = !isDownloading && !isQueued && !hasError && list.enabled &&
         list.lastSyncedMs > 0L && list.ruleCount > 0
     val subtitleColor = when {
         isDownloading -> colors.emerald
+        isQueued -> colors.textMuted
         hasError -> colors.coral
         else -> colors.textSecondary
     }
-    val showSecondaryAction = !list.enabled || (hasError && !isDownloading)
+    val showRetryInline = hasError && list.enabled && !isDownloading
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .toggleable(
-                    value = list.enabled,
-                    role = Role.Switch,
-                    onValueChange = { onToggle() }
-                )
-                .padding(
-                    top = 14.dp,
-                    bottom = if (showSecondaryAction) 0.dp else 14.dp
-                ),
+                .defaultMinSize(minHeight = 64.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Md)
+            horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Sm)
         ) {
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    }
+                    .clickable(role = Role.Button, onClick = onToggleExpand)
+                    .padding(
+                        top = 14.dp,
+                        bottom = if (showRetryInline || expanded) 8.dp else 14.dp
+                    ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
@@ -941,6 +946,7 @@ private fun YourFilterListRow(
                 } else {
                     val subtitleText = when {
                         isDownloading -> "Downloading"
+                        isQueued -> "Waiting"
                         hasError -> "Download failed"
                         else -> list.description
                     }
@@ -956,11 +962,14 @@ private fun YourFilterListRow(
 
             CalmSwitch(
                 checked = list.enabled,
-                onCheckedChange = null
+                onCheckedChange = { onToggle() },
+                modifier = Modifier.semantics {
+                    contentDescription = if (list.enabled) "Disable ${list.name}" else "Enable ${list.name}"
+                }
             )
         }
 
-        AnimatedVisibility(visible = hasError && list.enabled && !isDownloading) {
+        AnimatedVisibility(visible = showRetryInline) {
             Box(
                 modifier = Modifier
                     .padding(bottom = NullgateSpacing.Xxs)
@@ -980,23 +989,46 @@ private fun YourFilterListRow(
             }
         }
 
-        AnimatedVisibility(visible = !list.enabled) {
-            Box(
+        AnimatedVisibility(visible = expanded) {
+            val hostLabel = remember(list.url) {
+                list.url
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                    .substringBefore('/')
+            }
+            Row(
                 modifier = Modifier
-                    .padding(bottom = NullgateSpacing.Xxs)
-                    .offset(x = (-8).dp)
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(NullgateRadii.ActionShape)
-                    .semantics { contentDescription = "Remove ${list.name}" }
-                    .clickable(role = Role.Button, onClick = onRemove)
-                    .padding(horizontal = NullgateSpacing.Xs),
-                contentAlignment = Alignment.CenterStart
+                    .fillMaxWidth()
+                    .padding(bottom = NullgateSpacing.Xs),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Remove list",
-                    style = NullgateTextStyles.ButtonSmall,
-                    color = colors.coral
+                    text = hostLabel.ifBlank { list.description },
+                    style = NullgateTextStyles.Caption,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = NullgateSpacing.Sm)
                 )
+                Box(
+                    modifier = Modifier
+                        .offset(x = 8.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(NullgateRadii.ActionShape)
+                        .semantics { contentDescription = "Remove ${list.name}" }
+                        .clickable(role = Role.Button, onClick = onRemove)
+                        .padding(horizontal = NullgateSpacing.Xs),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text(
+                        text = "Remove list",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.coral
+                    )
+                }
             }
         }
     }

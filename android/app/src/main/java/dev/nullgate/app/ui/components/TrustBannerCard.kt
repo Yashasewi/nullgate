@@ -202,7 +202,7 @@ fun PreVpnDisclosureCard(
             CalmPillButton(
                 text = "Not now",
                 onClick = onDismiss,
-                containerColor = colors.surfaceSubtle,
+                containerColor = Color.Transparent,
                 contentColor = colors.textSecondary,
                 height = 48.dp,
                 modifier = Modifier.weight(1f)

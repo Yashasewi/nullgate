@@ -304,8 +304,10 @@ fun ActivityScreen(
                         }
                         Column(
                             modifier = Modifier
+                                .fillParentMaxHeight(0.72f)
                                 .fillMaxWidth()
-                                .padding(vertical = 48.dp),
+                                .padding(horizontal = NullgateSpacing.Md),
+                            verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -326,6 +328,20 @@ fun ActivityScreen(
                                 CalmPillButton(
                                     text = "Resume logging",
                                     onClick = onResumeActivityLogging,
+                                    containerColor = colors.surfaceSubtle,
+                                    contentColor = colors.textPrimary,
+                                    height = 48.dp,
+                                    horizontalPadding = 22.dp,
+                                    textStyle = NullgateTextStyles.ButtonSmall
+                                )
+                            } else if (!isUnfilteredEmpty) {
+                                Spacer(modifier = Modifier.height(NullgateSpacing.Md))
+                                CalmPillButton(
+                                    text = "Clear filters",
+                                    onClick = {
+                                        onSearchChanged("")
+                                        onFilterSelected(ActivityFilter.ALL)
+                                    },
                                     containerColor = colors.surfaceSubtle,
                                     contentColor = colors.textPrimary,
                                     height = 48.dp,

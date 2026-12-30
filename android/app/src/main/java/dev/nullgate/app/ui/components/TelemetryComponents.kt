@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -21,7 +20,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.state.GroupedQueryItem
@@ -76,7 +78,7 @@ fun DomainActionRow(
         else -> colors.chartMuted
     }
     val actionLabel = if (isEffectivelyBlocked) "Allow" else "Block"
-    val actionColor = if (isEffectivelyBlocked) colors.emerald else colors.coral
+    val actionColor = if (isEffectivelyBlocked) colors.emerald else colors.textSecondary
 
     val statusPart = when {
         override == "allow" && item.outcome == QueryOutcome.BLOCKED ->
@@ -106,10 +108,21 @@ fun DomainActionRow(
     }
 
     val timeText = formatRelativeLookupTime(item.timestampMs, item.timeLabel)
+    val showInlineTime = timeText.isNotBlank() && !timeText.equals("Just now", ignoreCase = true)
     val subtitleColor = when {
         override == "allow" && item.outcome == QueryOutcome.BLOCKED -> colors.emerald
         override == "deny" && item.outcome != QueryOutcome.BLOCKED -> colors.coral
         else -> colors.textSecondary
+    }
+    val subtitleAnnotated = buildAnnotatedString {
+        withStyle(SpanStyle(color = subtitleColor)) {
+            append(statusPart)
+        }
+        if (groupedItem.count > 1) {
+            withStyle(SpanStyle(color = colors.textMuted, fontFeatureSettings = "tnum")) {
+                append(", ${groupedItem.count}×")
+            }
+        }
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -134,60 +147,37 @@ fun DomainActionRow(
                     .padding(vertical = NullgateSpacing.Xxs),
                 verticalArrangement = Arrangement.spacedBy(NullgateSpacing.Xxs)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
-                ) {
-                    Text(
-                        text = displayDomain,
-                        style = NullgateTextStyles.RowTitle,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (groupedItem.count > 1) {
-                        Text(
-                            text = "×${groupedItem.count}",
-                            style = NullgateTextStyles.CaptionTnum,
-                            color = colors.textMuted,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
-                ) {
-                    Text(
-                        text = statusPart,
-                        style = NullgateTextStyles.Caption,
-                        color = subtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (timeText.isNotBlank()) {
-                        Text(
-                            text = timeText,
-                            style = NullgateTextStyles.CaptionTnum,
-                            color = colors.textMuted,
-                            maxLines = 1
-                        )
-                    }
-                }
+                Text(
+                    text = displayDomain,
+                    style = NullgateTextStyles.RowTitle,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitleAnnotated,
+                    style = NullgateTextStyles.Caption,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (showInlineTime) {
+                Text(
+                    text = timeText,
+                    style = NullgateTextStyles.CaptionTnum,
+                    color = colors.textMuted,
+                    maxLines = 1
+                )
             }
 
             Box(
                 modifier = Modifier
-                    .offset(x = 8.dp)
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(NullgateRadii.ActionShape)
                     .semantics { contentDescription = "$actionLabel $rawDomain" }
                     .clickable(role = Role.Button, onClick = onToggleOverride)
-                    .padding(horizontal = NullgateSpacing.Xs),
+                    .padding(start = NullgateSpacing.Xs),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Text(

@@ -99,7 +99,7 @@ fun TrafficSparklineChart(
             style = NullgateTextStyles.CaptionTnum,
             color = colors.textMuted
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         val totalBlocked = points.sumOf { it.blocked }
         val totalAllowed = points.sumOf { it.cached + it.allowed }
@@ -113,10 +113,18 @@ fun TrafficSparklineChart(
         ) {
             val w = size.width
             val h = size.height
+            val topY = 4.dp.toPx()
             val baselineY = h - 1.dp.toPx()
-            val midY = baselineY * 0.5f
+            val usableH = baselineY - topY
+            val midY = topY + usableH * 0.5f
 
-            // Quiet 50% scale guide + baseline
+            // Quiet 100% peak guide, 50% scale guide, and 0% baseline
+            drawLine(
+                color = colors.divider.copy(alpha = 0.45f),
+                start = Offset(0f, topY),
+                end = Offset(w, topY),
+                strokeWidth = 0.5.dp.toPx()
+            )
             drawLine(
                 color = colors.divider.copy(alpha = 0.55f),
                 start = Offset(0f, midY),
@@ -137,7 +145,6 @@ fun TrafficSparklineChart(
             val barW = (slotW * 0.44f).coerceAtLeast(3.dp.toPx())
             val gapV = 1.5.dp.toPx()
             val radius = CornerRadius(barW / 2f, barW / 2f)
-            val usableH = baselineY - 4.dp.toPx()
 
             points.forEachIndexed { idx, pt ->
                 val x = idx * slotW + (slotW - barW) / 2f

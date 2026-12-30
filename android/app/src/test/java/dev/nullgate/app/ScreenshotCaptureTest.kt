@@ -899,4 +899,75 @@ class ScreenshotCaptureTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("HaGeZi Threat Intelligence").assertIsDisplayed()
     }
+
+    @Test
+    fun activityFilteredEmpty_offersClearFiltersReset() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.ACTIVITY
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Search domains").performTextReplacement("zzzz-no-match")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No matching activity").assertIsDisplayed()
+        composeRule.onNodeWithText("Clear filters").assertIsDisplayed()
+        composeRule.onNodeWithText("Clear filters").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("ads.doubleclick.net", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun rulesScreen_tapEnabledListRevealsRemoveListAndCustomRuleUsesAddRule() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                dbRules = 219_794L,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.LISTS
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Enabled list row reveals Remove list on tap without needing to disable it first
+        composeRule.onNodeWithText("OISD Big").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Remove list").assertIsDisplayed()
+
+        // Custom rules inline form uses segmented Block/Allow + Add rule
+        composeRule.onNodeWithText("Custom rules").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Add rule").assertIsDisplayed()
+    }
 }
