@@ -12,20 +12,28 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,10 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -49,11 +60,46 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nullgate.app.ui.theme.NullgateRadii
+import dev.nullgate.app.ui.theme.NullgateSpacing
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
+
+/**
+ * Consistent compact relative timestamp formatting across Activity and Lists.
+ */
+internal fun formatRelativeTimeCompact(
+    timestampMs: Long,
+    fallbackLabel: String = "",
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    if (timestampMs <= 0L) return fallbackLabel
+    val elapsedSec = ((nowMs - timestampMs) / 1_000L).coerceAtLeast(0L)
+    return when {
+        elapsedSec < 60L -> "Just now"
+        elapsedSec < 3_600L -> "${elapsedSec / 60L}m ago"
+        elapsedSec < 86_400L -> "${elapsedSec / 3_600L}h ago"
+        else -> "${elapsedSec / 86_400L}d ago"
+    }
+}
+
+/**
+ * Consistent compact duration formatting for DNS TTL and cache timers.
+ */
+internal fun formatDurationCompact(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    return when {
+        safe >= 3_600 && safe % 3_600 == 0 -> "${safe / 3_600}h"
+        safe >= 60 && safe % 60 == 0 -> "${safe / 60}m"
+        else -> "${safe}s"
+    }
+}
 
 /**
  * Whisper-thin `0.5.dp` horizontal hairline divider for open-canvas layouts.
@@ -68,7 +114,393 @@ fun CalmHairline(modifier: Modifier = Modifier) {
 }
 
 /**
- * Calm tactile pill button with >= 48dp touch height, subtle haptic detent, and press fade.
+ * Shared main-tab header guaranteeing identical `(24.dp, 18.dp)` title coordinates across
+ * Activity, Lists, and Settings, with optional subtitle and right-aligned circular icon actions.
+ */
+@Composable
+fun CalmTabHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    subtitleColor: Color = NullgateTheme.colors.textSecondary,
+    subtitleTnum: Boolean = false,
+    horizontalPadding: Dp = NullgateSpacing.Lg,
+    bottomPadding: Dp = NullgateSpacing.Md,
+    actions: (@Composable RowScope.() -> Unit)? = null
+) {
+    val colors = NullgateTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = 18.dp,
+                bottom = bottomPadding
+            ),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = if (actions != null) NullgateSpacing.Sm else 0.dp)
+        ) {
+            Text(
+                text = title,
+                style = NullgateTextStyles.ScreenTitle,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(NullgateSpacing.Xxs))
+                Text(
+                    text = subtitle,
+                    style = if (subtitleTnum) NullgateTextStyles.CaptionTnum else NullgateTextStyles.Caption,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (actions != null) {
+            Row(
+                modifier = Modifier.offset(x = 4.dp, y = (-7).dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions
+            )
+        }
+    }
+}
+
+/**
+ * Shared pinned top bar for secondary screens (`Today's summary`, `App exceptions`) with a
+ * pixel-flush 48.dp back chevron, unified 18.sp title, optional subtitle, and optional text action.
+ */
+@Composable
+fun CalmSubscreenTopBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailingActionLabel: String? = null,
+    onTrailingAction: (() -> Unit)? = null
+) {
+    val colors = NullgateTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = NullgateSpacing.Lg,
+                end = NullgateSpacing.Lg,
+                top = NullgateSpacing.Sm,
+                bottom = NullgateSpacing.Sm
+            ),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = if (trailingActionLabel != null) NullgateSpacing.Sm else 0.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = (-20).dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "Back" }
+                    .clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                BackChevronIcon(tint = colors.textPrimary)
+            }
+            Column(
+                modifier = Modifier
+                    .offset(x = (-14).dp)
+                    .weight(1f)
+            ) {
+                Text(
+                    text = title,
+                    style = NullgateTextStyles.TopBarTitle,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = NullgateTextStyles.CaptionTnum,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (trailingActionLabel != null && onTrailingAction != null) {
+            Box(
+                modifier = Modifier
+                    .offset(x = 8.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(NullgateRadii.ActionShape)
+                    .clickable(role = Role.Button, onClick = onTrailingAction)
+                    .padding(horizontal = NullgateSpacing.Xs),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Text(
+                    text = trailingActionLabel,
+                    style = NullgateTextStyles.ButtonSmall,
+                    color = colors.textSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shared borderless rounded search input (`>= 48.dp`) with full-bar tap-to-focus and consistent
+ * cursor tint across Activity and Apps screens.
+ */
+@Composable
+fun CalmSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    contentDescription: String,
+    onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    autoCorrectEnabled: Boolean = true,
+    clearFocusOnClear: Boolean = false
+) {
+    val colors = NullgateTheme.colors
+    val focusRequester = remember { FocusRequester() }
+    val barInteraction = remember { MutableInteractionSource() }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(NullgateRadii.FieldShape)
+            .background(colors.surfaceSubtle)
+            .clickable(
+                interactionSource = barInteraction,
+                indication = null
+            ) { focusRequester.requestFocus() }
+            .padding(start = 14.dp, end = NullgateSpacing.Xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SearchGlyphIcon(tint = colors.textMuted)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = NullgateSpacing.Sm)
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = NullgateTextStyles.BodySmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = NullgateTextStyles.BodySmall.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.textPrimary),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = keyboardType,
+                    autoCorrectEnabled = autoCorrectEnabled,
+                    imeAction = ImeAction.Search
+                ),
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .semantics { this.contentDescription = contentDescription }
+            )
+        }
+        if (value.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(NullgateRadii.ActionShape)
+                    .clickable(role = Role.Button) {
+                        onValueChange("")
+                        if (clearFocusOnClear) onSearch()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Clear",
+                    style = NullgateTextStyles.ButtonSmall,
+                    color = colors.textSecondary
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shared borderless filter chip (`>= 48.dp` touch target) used identically on Activity and Lists.
+ */
+@Composable
+fun CalmFilterChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = NullgateTheme.colors
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
+            .semantics { selected = isSelected }
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (isSelected) colors.textPrimary else colors.surfaceSubtle)
+                .padding(horizontal = NullgateSpacing.Md, vertical = NullgateSpacing.Xs),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = NullgateTextStyles.ButtonSmall,
+                color = if (isSelected) colors.canvas else colors.textSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Unified borderless stepper capsule matching `CalmSegmentedControl`'s surface language,
+ * replacing stacked individual bordered circle buttons.
+ */
+@Composable
+fun CalmStepper(
+    label: String,
+    valueText: String,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = NullgateTheme.colors
+    val haptic = LocalHapticFeedback.current
+    val decInteraction = remember { MutableInteractionSource() }
+    val incInteraction = remember { MutableInteractionSource() }
+    val decHovered by decInteraction.collectIsHoveredAsState()
+    val incHovered by incInteraction.collectIsHoveredAsState()
+    val decPressed by decInteraction.collectIsPressedAsState()
+    val incPressed by incInteraction.collectIsPressedAsState()
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .padding(vertical = NullgateSpacing.Xxs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = NullgateTextStyles.RowTitle,
+            color = colors.textPrimary,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = NullgateSpacing.Sm),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Row(
+            modifier = Modifier
+                .clip(NullgateRadii.SegmentShape)
+                .background(colors.surfaceSubtle)
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 44.dp, height = 42.dp)
+                    .clip(NullgateRadii.SegmentInnerShape)
+                    .background(
+                        if (decPressed || decHovered) colors.surfaceElevated else Color.Transparent
+                    )
+                    .hoverable(decInteraction)
+                    .semantics { contentDescription = "Decrease $label" }
+                    .clickable(
+                        interactionSource = decInteraction,
+                        indication = null,
+                        role = Role.Button
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDecrement()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "−",
+                    style = NullgateTextStyles.Button,
+                    color = colors.textPrimary
+                )
+            }
+
+            Text(
+                text = valueText,
+                style = NullgateTextStyles.CaptionTnum,
+                color = colors.textPrimary,
+                modifier = Modifier.width(48.dp),
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(width = 44.dp, height = 42.dp)
+                    .clip(NullgateRadii.SegmentInnerShape)
+                    .background(
+                        if (incPressed || incHovered) colors.surfaceElevated else Color.Transparent
+                    )
+                    .hoverable(incInteraction)
+                    .semantics { contentDescription = "Increase $label" }
+                    .clickable(
+                        interactionSource = incInteraction,
+                        indication = null,
+                        role = Role.Button
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onIncrement()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "+",
+                    style = NullgateTextStyles.Button,
+                    color = colors.textPrimary
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Calm tactile pill button with >= 48dp touch height, subtle haptic detent, hover & press feedback.
  */
 @Composable
 fun CalmPillButton(
@@ -85,19 +517,27 @@ fun CalmPillButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val hovered by interactionSource.collectIsHoveredAsState()
     val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .height(height)
-            .alpha(if (pressed) 0.82f else 1f)
+            .alpha(
+                when {
+                    pressed -> 0.82f
+                    hovered -> 0.92f
+                    else -> 1f
+                }
+            )
             .clip(CircleShape)
             .background(containerColor)
             .then(
                 if (borderColor != null) Modifier.border(1.dp, borderColor, CircleShape)
                 else Modifier
             )
+            .hoverable(interactionSource)
             .then(
                 if (contentDescription != null) {
                     Modifier.semantics { this.contentDescription = contentDescription }
@@ -156,14 +596,14 @@ fun <T> CalmSegmentedControl(
                 modifier = Modifier
                     .weight(1f)
                     .height(42.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(NullgateRadii.SegmentInnerShape)
                     .background(if (isSelected) activeFill else Color.Transparent)
                     .then(
                         if (isSelected) {
                             Modifier.border(
                                 width = if (colors.isDark) 0.75.dp else 0.5.dp,
                                 color = activeBorder,
-                                shape = RoundedCornerShape(9.dp)
+                                shape = NullgateRadii.SegmentInnerShape
                             )
                         } else {
                             Modifier

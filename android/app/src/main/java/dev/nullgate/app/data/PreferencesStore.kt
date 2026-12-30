@@ -116,17 +116,17 @@ enum class BlockMode(
     NULL_IP(
         wireValue = "null_ip",
         label = "0.0.0.0 Null IP",
-        detail = "Instant zero-route (0.0.0.0 / ::) — avoids app retry storms"
+        detail = "Returns 0.0.0.0 so blocked apps stop retrying immediately"
     ),
     NXDOMAIN(
         wireValue = "nxdomain",
         label = "NXDOMAIN",
-        detail = "RFC non-existent domain response"
+        detail = "Reports blocked domains as non-existent"
     ),
     NODATA_SOA(
         wireValue = "nodata_soa",
         label = "NODATA SOA",
-        detail = "Empty answer with synthetic SOA negative authority"
+        detail = "Returns an empty DNS answer"
     )
 }
 

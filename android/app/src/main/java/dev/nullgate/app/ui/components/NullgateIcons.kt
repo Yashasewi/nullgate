@@ -136,7 +136,7 @@ fun SettingsNavIcon(active: Boolean, modifier: Modifier = Modifier) {
     val colors = NullgateTheme.colors
     val tint = if (active) colors.textPrimary else colors.textMuted
     Canvas(modifier = modifier.size(21.dp)) {
-        val sw = if (active) 1.85.dp.toPx() else 1.5.dp.toPx()
+        val sw = if (active) 1.95.dp.toPx() else 1.55.dp.toPx()
         val rows = listOf(0.28f to 0.36f, 0.52f to 0.66f, 0.76f to 0.44f)
         rows.forEach { (yFrac, knobX) ->
             val y = size.height * yFrac
@@ -223,7 +223,7 @@ fun SearchGlyphIcon(tint: Color, modifier: Modifier = Modifier) {
 @Composable
 fun WarningGlyphIcon(tint: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(17.dp)) {
-        val sw = 1.65.dp.toPx()
+        val sw = 1.6.dp.toPx()
         val path = Path().apply {
             moveTo(size.width * 0.50f, size.height * 0.13f)
             lineTo(size.width * 0.89f, size.height * 0.84f)
@@ -287,7 +287,7 @@ fun DisclosureChevronIcon(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier.size(18.dp)) {
-        val sw = 1.65.dp.toPx()
+        val sw = 1.6.dp.toPx()
         val path = Path().apply {
             if (expanded) {
                 moveTo(size.width * 0.24f, size.height * 0.62f)

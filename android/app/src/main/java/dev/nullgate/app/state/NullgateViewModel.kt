@@ -17,6 +17,7 @@ import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.ParsedNullgateBackup
 import dev.nullgate.app.data.PreferencesStore
+import dev.nullgate.app.data.QueryLogEntity
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.SuggestedFilterCatalog
 import dev.nullgate.app.data.SuggestedFilterList
@@ -223,7 +224,8 @@ class NullgateViewModel(
 
             val hourlyPoints = buildChronologicalHourly24h(
                 liveHourly = liveStats?.hourly24h.orEmpty(),
-                rollups = rollups
+                rollups = rollups,
+                recentLogs = recentLogs
             )
 
             val totalListHits = liveStats?.listHits?.sumOf { it.hits }?.coerceAtLeast(1L) ?: 1L
@@ -315,9 +317,7 @@ class NullgateViewModel(
                         } else {
                             ""
                         }
-                        val detail = listOf(stepPart, bytesPart)
-                            .filter { it.isNotEmpty() }
-                            .joinToString(" · ")
+                        val detail = if (bytesPart.isNotEmpty()) bytesPart else stepPart
                         val status = when {
                             effectiveActiveCount > 1 -> "Downloading $effectiveActiveCount lists"
                             cleanName != null -> "Downloading $cleanName"
@@ -417,7 +417,7 @@ class NullgateViewModel(
                 null
             }
             val msg = when {
-                hasDownloadFailure -> "$errorText — tap refresh to retry"
+                hasDownloadFailure -> "$errorText. Tap refresh to retry"
                 compiledRules > 0 -> "Updated %,d domains".format(compiledRules)
                 else -> "Filter lists updated (0 active)"
             }
@@ -449,7 +449,7 @@ class NullgateViewModel(
                         lastError = "Couldn't download filter lists"
                     ),
                     transientMessage = if (notifyCompletion) {
-                        "Filter list update failed — check connection"
+                        "Filter list update failed. Check connection"
                     } else {
                         it.transientMessage
                     }
@@ -727,8 +727,7 @@ class NullgateViewModel(
             it.copy(
                 queries = emptyList(),
                 topBlockedDomains = emptyList(),
-                pendingUndo = null,
-                transientMessage = "Cleared activity log"
+                pendingUndo = null
             )
         }
         database?.let { db ->
@@ -832,8 +831,7 @@ class NullgateViewModel(
         _uiState.update {
             it.copy(
                 customRules = restoredRules,
-                pendingUndo = null,
-                transientMessage = "Restored ${undo.domain}"
+                pendingUndo = null
             )
         }
         database?.let { db ->
@@ -927,13 +925,16 @@ class NullgateViewModel(
 
     fun addSuggestedFilterList(suggestion: SuggestedFilterList) {
         val targetUrl = SuggestedFilterCatalog.normalizedUrl(suggestion.url)
+        val targetName = SuggestedFilterCatalog.normalizedName(suggestion.name)
         var addedEntity: FilterListEntity? = null
         var reenabledId: Int? = null
         var needsFreshDownload = false
 
         _uiState.update { state ->
             val existing = state.filterLists.firstOrNull {
-                it.id == suggestion.id || SuggestedFilterCatalog.normalizedUrl(it.url) == targetUrl
+                it.id == suggestion.id ||
+                    SuggestedFilterCatalog.normalizedUrl(it.url) == targetUrl ||
+                    SuggestedFilterCatalog.normalizedName(it.name) == targetName
             }
             when {
                 existing != null && existing.enabled -> state
@@ -975,8 +976,7 @@ class NullgateViewModel(
                         filterLists = updated,
                         dbRules = if (database == null) totalRules else state.dbRules,
                         dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
-                        syncProgress = nextSync,
-                        transientMessage = if (onSyncRequested == null) "Enabled ${existing.name}" else state.transientMessage
+                        syncProgress = nextSync
                     )
                 }
                 else -> {
@@ -1004,8 +1004,7 @@ class NullgateViewModel(
                         filterLists = updated,
                         dbRules = if (database == null) totalRules else state.dbRules,
                         dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
-                        syncProgress = nextSync,
-                        transientMessage = if (onSyncRequested == null) "Added ${suggestion.name}" else state.transientMessage
+                        syncProgress = nextSync
                     )
                 }
             }
@@ -1088,8 +1087,7 @@ class NullgateViewModel(
                 filterLists = updated,
                 dbRules = if (database == null) totalRules else state.dbRules,
                 dbMmapBytes = if (database == null) (totalRules * 39L).coerceAtLeast(4096L) else state.dbMmapBytes,
-                pendingUndoRemovedList = null,
-                transientMessage = "Restored ${removed.name}"
+                pendingUndoRemovedList = null
             )
         }
         if (database != null) {
@@ -1140,11 +1138,7 @@ class NullgateViewModel(
             val next = listOf(rule) + state.customRules.filterNot {
                 it.domain.equals(clean, ignoreCase = true)
             }
-            val display = if (isWildcard) "*.$clean" else clean
-            state.copy(
-                customRules = next,
-                transientMessage = "${if (action == "allow") "Allowed" else "Blocked"} $display"
-            )
+            state.copy(customRules = next)
         }
         if (database != null) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -1215,8 +1209,7 @@ class NullgateViewModel(
             }
             state.copy(
                 filterLists = state.filterLists + item,
-                syncProgress = nextSync,
-                transientMessage = if (onSyncRequested == null) "Added $cleanName" else state.transientMessage
+                syncProgress = nextSync
             )
         }
         val item = createdItem
@@ -1808,7 +1801,8 @@ class NullgateViewModel(
         internal fun buildChronologicalHourly24h(
             liveHourly: List<HourlyBucketDto>,
             rollups: List<HourlyRollupEntity>,
-            nowMs: Long = System.currentTimeMillis()
+            nowMs: Long = System.currentTimeMillis(),
+            recentLogs: List<QueryLogEntity> = emptyList()
         ): List<HourlyTrafficPoint> {
             val currentEpochHour = nowMs / 3_600_000L
             val oldestEpochHour = currentEpochHour - 23L
@@ -1833,6 +1827,32 @@ class NullgateViewModel(
                         maxOf(prev.second, b.cached),
                         maxOf(prev.third, b.allowed)
                     )
+                }
+            }
+            if (recentLogs.isNotEmpty()) {
+                val logBuckets = mutableMapOf<Long, Triple<Long, Long, Long>>()
+                for (row in recentLogs) {
+                    val epochHour = row.timestampMs / 3_600_000L
+                    if (epochHour in oldestEpochHour..currentEpochHour) {
+                        val cur = logBuckets[epochHour] ?: Triple(0L, 0L, 0L)
+                        logBuckets[epochHour] = when (row.outcome.lowercase(Locale.US)) {
+                            "blocked" -> cur.copy(first = cur.first + 1L)
+                            "cached" -> cur.copy(second = cur.second + 1L)
+                            else -> cur.copy(third = cur.third + 1L)
+                        }
+                    }
+                }
+                for ((epochHour, counts) in logBuckets) {
+                    val prev = merged[epochHour]
+                    merged[epochHour] = if (prev == null) {
+                        counts
+                    } else {
+                        Triple(
+                            maxOf(prev.first, counts.first),
+                            maxOf(prev.second, counts.second),
+                            maxOf(prev.third, counts.third)
+                        )
+                    }
                 }
             }
 

@@ -314,7 +314,7 @@ class ScreenshotCaptureTest {
                     isSyncing = true,
                     stage = SyncStage.DOWNLOADING,
                     statusText = "Downloading 2 lists",
-                    detailText = "2 of 3 · 2.4 MB",
+                    detailText = "2.4 MB",
                     progress = 0.58f,
                     completedLists = 1,
                     totalLists = 3,
@@ -354,8 +354,9 @@ class ScreenshotCaptureTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Downloading 2 lists").assertIsDisplayed()
-        composeRule.onNodeWithText("2 of 3 · 2.4 MB").assertIsDisplayed()
-        composeRule.onNodeWithText("220,418 domains · 18m ago").assertIsDisplayed()
+        composeRule.onNodeWithText("2.4 MB").assertIsDisplayed()
+        composeRule.onNodeWithText("220,418 domains").assertIsDisplayed()
+        composeRule.onNodeWithText("18m ago").assertIsDisplayed()
         composeRule.onNodeWithText("Protection level").assertDoesNotExist()
 
         val decorView: View = composeRule.activity.window.decorView
@@ -681,7 +682,8 @@ class ScreenshotCaptureTest {
             composeRule.waitForIdle()
         }
 
-        composeRule.onNodeWithText("Backup and diagnostics").assertIsDisplayed()
+        composeRule.onNodeWithText("Backup").assertIsDisplayed()
+        composeRule.onNodeWithText("Diagnostics").assertIsDisplayed()
         composeRule.onNodeWithText("Includes settings, filter lists, and custom rules").assertIsDisplayed()
         composeRule.onNodeWithText("Save backup").assertIsDisplayed()
         composeRule.onNodeWithText("Restore file").assertIsDisplayed()
@@ -815,5 +817,86 @@ class ScreenshotCaptureTest {
         assertTrue(vm.uiState.value.config.upstreamPreset == UpstreamPreset.QUAD9_DOH)
         assertTrue(vm.uiState.value.config.autoSyncInterval == AutoSyncInterval.THREE_DAYS)
         assertTrue(!vm.uiState.value.config.autoSyncWifiOnly)
+    }
+
+    @Test
+    fun activityEmptyState_hidesDeadSearchAndFilterControls() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.OFF,
+                queries = emptyList(),
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.ACTIVITY
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No activity yet").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Search domains").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Blur domains").assertDoesNotExist()
+    }
+
+    @Test
+    fun rootScreen_preservesListsCategoryAndSettingsAdvancedAcrossTabSwitches() {
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(
+                gateStatus = GateStatus.ARMED,
+                config = NullgateConfig(
+                    themeMode = ThemeMode.DARK,
+                    firstRunBannerDismissed = true
+                )
+            ),
+            autoStartClock = false
+        )
+
+        composeRule.setContent {
+            val state by vm.uiState.collectAsState()
+            NullgateTheme(themeMode = state.config.themeMode) {
+                NullgateRootScreen(
+                    state = state,
+                    viewModel = vm,
+                    initialDestination = NullgateDestination.LISTS
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Select Security category on Lists
+        composeRule.onNode(hasText("Security") and hasClickAction()).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("HaGeZi Threat Intelligence").assertIsDisplayed()
+
+        // Switch to Settings, expand Advanced, then switch to Home and back to both tabs
+        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Advanced").performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("List updates").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Home").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("List updates").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Lists").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("HaGeZi Threat Intelligence").assertIsDisplayed()
     }
 }

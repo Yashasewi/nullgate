@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.state.GroupedQueryItem
 import dev.nullgate.app.state.QueryOutcome
+import dev.nullgate.app.ui.theme.NullgateRadii
+import dev.nullgate.app.ui.theme.NullgateSpacing
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
@@ -41,21 +42,16 @@ internal fun middleEllipsizeDomain(domain: String, maxChars: Int = 34): String {
     return "${domain.take(headBudget)}…${domain.takeLast(tailBudget)}"
 }
 
-internal fun formatRelativeLookupTime(timestampMs: Long, fallbackLabel: String, nowMs: Long = System.currentTimeMillis()): String {
-    if (timestampMs <= 0L) return fallbackLabel
-    val elapsedSec = ((nowMs - timestampMs) / 1_000L).coerceAtLeast(0L)
-    return when {
-        elapsedSec < 45L -> "Just now"
-        elapsedSec < 3_600L -> "${elapsedSec / 60L}m ago"
-        elapsedSec < 86_400L -> "${elapsedSec / 3_600L}h ago"
-        else -> fallbackLabel
-    }
-}
+internal fun formatRelativeLookupTime(
+    timestampMs: Long,
+    fallbackLabel: String,
+    nowMs: Long = System.currentTimeMillis()
+): String = formatRelativeTimeCompact(timestampMs, fallbackLabel, nowMs)
 
 /**
- * Clean open-canvas Activity query row separated by 0.5.dp hairlines (zero card-soup).
- * Groups burst lookups (`×3`), middle-ellipsizes long hostnames, surfaces persistent
- * custom overrides (`Now allowed` / `Now blocked`), and reveals query type & latency on tap.
+ * Clean open-canvas Activity query row separated by 0.5.dp hairlines (zero card-soup, zero
+ * middle-dot chains). Routine allowed queries stay quiet (`chartMuted`), so blocked domains
+ * (`coral`) and explicit custom allow overrides (`emerald`) stand out cleanly.
  */
 @Composable
 fun DomainActionRow(
@@ -74,17 +70,21 @@ fun DomainActionRow(
 
     val override = groupedItem.activeOverrideAction
     val isEffectivelyBlocked = groupedItem.effectiveBlocked
-    val dotColor = if (isEffectivelyBlocked) colors.coral else colors.emerald
+    val dotColor = when {
+        isEffectivelyBlocked -> colors.coral
+        override == "allow" || item.listName.equals("Custom Allow", ignoreCase = true) -> colors.emerald
+        else -> colors.chartMuted
+    }
     val actionLabel = if (isEffectivelyBlocked) "Allow" else "Block"
     val actionColor = if (isEffectivelyBlocked) colors.emerald else colors.coral
 
     val statusPart = when {
         override == "allow" && item.outcome == QueryOutcome.BLOCKED ->
-            "Now allowed · was ${item.listName}"
+            "Now allowed (was ${item.listName})"
         override == "allow" ->
             "Allowed by custom rule"
         override == "deny" && item.outcome != QueryOutcome.BLOCKED ->
-            "Now blocked · custom rule"
+            "Now blocked by custom rule"
         override == "deny" ->
             "Blocked by custom rule"
         item.outcome == QueryOutcome.BLOCKED -> {
@@ -105,10 +105,7 @@ fun DomainActionRow(
         }
     }
 
-    val countSuffix = if (groupedItem.count > 1) " · ×${groupedItem.count}" else ""
     val timeText = formatRelativeLookupTime(item.timestampMs, item.timeLabel)
-    val timeSuffix = if (timeText.isNotBlank()) " · $timeText" else ""
-    val subtitle = "$statusPart$countSuffix$timeSuffix"
     val subtitleColor = when {
         override == "allow" && item.outcome == QueryOutcome.BLOCKED -> colors.emerald
         override == "deny" && item.outcome != QueryOutcome.BLOCKED -> colors.coral
@@ -120,9 +117,9 @@ fun DomainActionRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(role = Role.Button, onClick = onToggleExpand)
-                .padding(vertical = 8.dp),
+                .padding(vertical = NullgateSpacing.Xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Sm)
         ) {
             Box(
                 modifier = Modifier
@@ -134,33 +131,63 @@ fun DomainActionRow(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .padding(vertical = NullgateSpacing.Xxs),
+                verticalArrangement = Arrangement.spacedBy(NullgateSpacing.Xxs)
             ) {
-                Text(
-                    text = displayDomain,
-                    style = NullgateTextStyles.RowTitle,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = NullgateTextStyles.Caption,
-                    color = subtitleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
+                ) {
+                    Text(
+                        text = displayDomain,
+                        style = NullgateTextStyles.RowTitle,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (groupedItem.count > 1) {
+                        Text(
+                            text = "×${groupedItem.count}",
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
+                ) {
+                    Text(
+                        text = statusPart,
+                        style = NullgateTextStyles.Caption,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (timeText.isNotBlank()) {
+                        Text(
+                            text = timeText,
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             Box(
                 modifier = Modifier
                     .offset(x = 8.dp)
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(NullgateRadii.ActionShape)
                     .semantics { contentDescription = "$actionLabel $rawDomain" }
                     .clickable(role = Role.Button, onClick = onToggleOverride)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = NullgateSpacing.Xs),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Text(
@@ -173,17 +200,13 @@ fun DomainActionRow(
         }
 
         AnimatedVisibility(visible = expanded) {
-            val latencyText = if (item.latencyUs >= 1000L) {
-                "%.1f ms".format(item.latencyUs / 1000.0)
-            } else {
-                "${item.latencyUs} µs"
-            }
-            val qtypeText = groupedItem.qtypes.joinToString(" · ")
+            val latencyText = if (item.latencyUs > 0L) SampleTelemetry.formatLatency(item.latencyUs) else ""
+            val qtypeText = groupedItem.qtypes.joinToString(", ")
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 19.dp, end = 8.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .padding(start = 19.dp, end = NullgateSpacing.Xs, bottom = NullgateSpacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(NullgateSpacing.Xxs)
             ) {
                 if (rawDomain != displayDomain) {
                     Text(
@@ -192,15 +215,33 @@ fun DomainActionRow(
                         color = colors.textPrimary
                     )
                 }
-                Text(
-                    text = buildString {
-                        append(qtypeText)
-                        if (item.timeLabel.isNotBlank()) append(" · ${item.timeLabel}")
-                        if (item.latencyUs > 0L) append(" · $latencyText")
-                    },
-                    style = NullgateTextStyles.CaptionTnum,
-                    color = colors.textMuted
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (qtypeText.isNotBlank()) {
+                        Text(
+                            text = qtypeText,
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textMuted
+                        )
+                    }
+                    if (item.timeLabel.isNotBlank()) {
+                        Text(
+                            text = item.timeLabel,
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textMuted
+                        )
+                    }
+                    if (latencyText.isNotBlank()) {
+                        Text(
+                            text = latencyText,
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textMuted
+                        )
+                    }
+                }
             }
         }
     }

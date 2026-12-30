@@ -71,38 +71,35 @@ fun TrafficSparklineChart(
                 color = colors.textSecondary
             )
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SparklineLegendDot(colors.coral, "Blocked")
-                SparklineLegendDot(colors.chartMuted, "Allowed")
+            if (maxData > 0L) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SparklineLegendDot(colors.coral, "Blocked")
+                    SparklineLegendDot(colors.chartMuted, "Allowed")
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        if (maxData > 0L) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Peak ${formatCompactAxisCount(maxData)}/hr",
-                    style = NullgateTextStyles.CaptionTnum,
-                    color = colors.textMuted
-                )
-                Text(
-                    text = "0",
-                    style = NullgateTextStyles.CaptionTnum,
-                    color = Color.Transparent
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-        } else {
-            Spacer(modifier = Modifier.height(4.dp))
+        if (maxData == 0L) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Hourly lookup volume will appear here while protection is on.",
+                style = NullgateTextStyles.Caption,
+                color = colors.textMuted
+            )
+            return
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "Peak ${formatCompactAxisCount(maxData)}/hr",
+            style = NullgateTextStyles.CaptionTnum,
+            color = colors.textMuted
+        )
+        Spacer(modifier = Modifier.height(8.dp))
 
         val totalBlocked = points.sumOf { it.blocked }
         val totalAllowed = points.sumOf { it.cached + it.allowed }
