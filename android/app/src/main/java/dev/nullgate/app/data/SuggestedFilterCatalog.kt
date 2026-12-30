@@ -198,8 +198,15 @@ object SuggestedFilterCatalog {
 
     fun normalizedUrl(url: String): String = url.trim().lowercase().trimEnd('/')
 
+    fun normalizedName(name: String): String = name.trim().lowercase()
+
     fun isInList(suggestion: SuggestedFilterList, activeLists: List<FilterListEntity>): Boolean {
         val targetUrl = normalizedUrl(suggestion.url)
-        return activeLists.any { it.id == suggestion.id || normalizedUrl(it.url) == targetUrl }
+        val targetName = normalizedName(suggestion.name)
+        return activeLists.any {
+            it.id == suggestion.id ||
+                normalizedUrl(it.url) == targetUrl ||
+                normalizedName(it.name) == targetName
+        }
     }
 }

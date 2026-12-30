@@ -3,6 +3,7 @@ package dev.nullgate.app
 import dev.nullgate.app.data.AppFilterMode
 import dev.nullgate.app.data.AutoSyncInterval
 import dev.nullgate.app.data.BlockMode
+import dev.nullgate.app.data.FilterListEntity
 import dev.nullgate.app.data.FilterSyncMode
 import dev.nullgate.app.data.HourlyRollupEntity
 import dev.nullgate.app.data.InstalledAppRecord
@@ -10,6 +11,7 @@ import dev.nullgate.app.data.NullgateBackupCodec
 import dev.nullgate.app.data.NullgateConfig
 import dev.nullgate.app.data.NullgateDatabase
 import dev.nullgate.app.data.ParsedNullgateBackup
+import dev.nullgate.app.data.QueryLogEntity
 import dev.nullgate.app.data.SampleTelemetry
 import dev.nullgate.app.data.SuggestedFilterCatalog
 import dev.nullgate.app.data.SuggestedListCategory
@@ -22,6 +24,8 @@ import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.state.QueryItem
 import dev.nullgate.app.state.QueryOutcome
 import dev.nullgate.app.state.SyncStage
+import dev.nullgate.app.ui.components.formatDurationCompact
+import dev.nullgate.app.ui.components.formatRelativeTimeCompact
 import dev.nullgate.app.ui.components.middleEllipsizeDomain
 import dev.nullgate.app.ui.screens.parseCustomDnsEndpoint
 import dev.nullgate.app.vpn.AnalyticsSnapshotDto
@@ -674,11 +678,11 @@ class NullgateViewModelTest {
         val restored = NullgateConfig.fromJson(vm.exportConfigJson()).getOrThrow()
         assertFalse(restored.activityLoggingEnabled)
 
-        // Clear activity log empties queries and top blocked domains immediately
+        // Clear activity log empties queries and top blocked domains immediately without a redundant toast
         vm.clearActivityLog()
         assertTrue(vm.uiState.value.queries.isEmpty())
         assertTrue(vm.uiState.value.topBlockedDomains.isEmpty())
-        assertEquals("Cleared activity log", vm.uiState.value.transientMessage)
+        assertNull(vm.uiState.value.transientMessage)
 
         // Captive portal status surfaces via updateSystemTrustStatus
         vm.updateSystemTrustStatus(
@@ -792,7 +796,7 @@ class NullgateViewModelTest {
             totalLists = 3
         )
         assertEquals("Downloading 2 lists", vm.uiState.value.syncProgress.statusText)
-        assertEquals("2 of 3 · 3.8 MB", vm.uiState.value.syncProgress.detailText)
+        assertEquals("3.8 MB", vm.uiState.value.syncProgress.detailText)
         assertEquals(setOf(1, 12), vm.uiState.value.syncProgress.activeListIds)
         assertEquals(2, vm.uiState.value.syncProgress.activeDownloadsCount)
         assertEquals(3_984_588L, vm.uiState.value.syncProgress.downloadedBytes)
@@ -926,5 +930,100 @@ class NullgateViewModelTest {
         assertTrue(NullgateBackupCodec.decode("[]").isFailure)
         assertFalse(vm.importBackupJson("""{"hello": "world"}"""))
         assertEquals(UpstreamPreset.ADGUARD_DOH, vm.uiState.value.config.upstreamPreset)
+    }
+
+    @Test
+    fun suggestedCatalogDeduplicatesByNormalizedNameForMigratedLists() {
+        val migratedUltimate = FilterListEntity(
+            id = 2,
+            name = "HaGeZi Ultimate",
+            description = "Legacy mirror",
+            url = "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/ultimate.txt",
+            category = "Ads",
+            enabled = false,
+            ruleCount = 0
+        )
+        assertTrue(
+            SuggestedFilterCatalog.isInList(
+                SuggestedFilterCatalog.HAGEZI_ULTIMATE,
+                listOf(migratedUltimate)
+            )
+        )
+
+        val vm = NullgateViewModel(
+            initialState = NullgateUiState(filterLists = listOf(migratedUltimate)),
+            autoStartClock = false
+        )
+        vm.addSuggestedFilterList(SuggestedFilterCatalog.HAGEZI_ULTIMATE)
+        assertEquals(1, vm.uiState.value.filterLists.size)
+        assertTrue(vm.uiState.value.filterLists.single().enabled)
+    }
+
+    @Test
+    fun chronologicalHourly24h_fallsBackToRecentQueryLogsWhenRollupsAreEmpty() {
+        val epochHour = 493_191L
+        val nowMs = epochHour * 3_600_000L + 30L * 60_000L
+        val logs = listOf(
+            QueryLogEntity(1L, nowMs - 60_000L, "ads.example.com", "A", "blocked", 0, "OISD Big", 50L),
+            QueryLogEntity(2L, nowMs - 120_000L, "api.example.com", "A", "allowed", -1, "Cloudflare", 12_000L),
+            QueryLogEntity(3L, nowMs - 3_700_000L, "cdn.example.com", "AAAA", "cached", -1, "Cache", 25L)
+        )
+
+        val points = NullgateViewModel.buildChronologicalHourly24h(
+            liveHourly = emptyList(),
+            rollups = emptyList(),
+            nowMs = nowMs,
+            recentLogs = logs
+        )
+        assertEquals(24, points.size)
+        assertEquals(1L, points[23].blocked)
+        assertEquals(1L, points[23].allowed)
+        assertEquals(1L, points[22].cached)
+    }
+
+    @Test
+    fun compactFormattingHelpers_formatDurationAndRelativeTimeConsistently() {
+        assertEquals("0s", formatDurationCompact(0))
+        assertEquals("30s", formatDurationCompact(30))
+        assertEquals("1m", formatDurationCompact(60))
+        assertEquals("2m", formatDurationCompact(120))
+        assertEquals("90s", formatDurationCompact(90))
+        assertEquals("1h", formatDurationCompact(3_600))
+        assertEquals("24h", formatDurationCompact(86_400))
+
+        val now = 1_775_000_000_000L
+        assertEquals("Just now", formatRelativeTimeCompact(now - 20_000L, nowMs = now))
+        assertEquals("5m ago", formatRelativeTimeCompact(now - 5L * 60_000L, nowMs = now))
+        assertEquals("3h ago", formatRelativeTimeCompact(now - 3L * 3_600_000L, nowMs = now))
+        assertEquals("2d ago", formatRelativeTimeCompact(now - 2L * 86_400_000L, nowMs = now))
+    }
+
+    @Test
+    fun concurrentDownloads_omitContradictoryOneOfNStepLabel() {
+        val vm = NullgateViewModel(autoStartClock = false)
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.DOWNLOADING,
+            activeListId = 1,
+            activeListIds = setOf(1, 2),
+            activeDownloadsCount = 2,
+            completedLists = 0,
+            totalLists = 2,
+            downloadedBytes = 0L
+        )
+        assertEquals("Downloading 2 lists", vm.uiState.value.syncProgress.statusText)
+        assertEquals("", vm.uiState.value.syncProgress.detailText)
+
+        vm.onWorkSyncStateChanged(
+            isSyncing = true,
+            stage = SyncStage.DOWNLOADING,
+            activeListId = 2,
+            activeListIds = setOf(2, 3),
+            activeDownloadsCount = 2,
+            completedLists = 1,
+            totalLists = 3,
+            downloadedBytes = 0L
+        )
+        assertEquals("1 of 3 done", vm.uiState.value.syncProgress.detailText)
     }
 }

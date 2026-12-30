@@ -24,11 +24,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -56,7 +56,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +63,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.nullgate.app.data.FilterListEntity
 import dev.nullgate.app.data.SuggestedFilterCatalog
 import dev.nullgate.app.data.SuggestedFilterList
@@ -72,14 +70,19 @@ import dev.nullgate.app.data.SuggestedListCategory
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.SyncProgressState
 import dev.nullgate.app.state.SyncStage
+import dev.nullgate.app.ui.components.CalmFilterChip
 import dev.nullgate.app.ui.components.CalmHairline
 import dev.nullgate.app.ui.components.CalmLoadingSpinner
+import dev.nullgate.app.ui.components.CalmSegmentedControl
 import dev.nullgate.app.ui.components.CalmPillButton
 import dev.nullgate.app.ui.components.CalmProgressBar
 import dev.nullgate.app.ui.components.CalmSwitch
+import dev.nullgate.app.ui.components.CalmTabHeader
 import dev.nullgate.app.ui.components.DisclosureChevronIcon
 import dev.nullgate.app.ui.components.SyncRefreshIcon
+import dev.nullgate.app.ui.components.formatRelativeTimeCompact
 import dev.nullgate.app.ui.theme.NullgateRadii
+import dev.nullgate.app.ui.theme.NullgateSpacing
 import dev.nullgate.app.ui.theme.NullgateTextStyles
 import dev.nullgate.app.ui.theme.NullgateTheme
 
@@ -94,6 +97,11 @@ fun RulesScreen(
     onAddCustomRule: (domain: String, action: String, wildcard: Boolean) -> Unit,
     onRemoveCustomRule: (String) -> Unit,
     onAddCustomList: (name: String, url: String) -> Unit,
+    selectedCategory: SuggestedListCategory? = null,
+    onSelectCategory: ((SuggestedListCategory?) -> Unit)? = null,
+    customRulesExpanded: Boolean = false,
+    onToggleCustomRules: (() -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val colors = NullgateTheme.colors
@@ -104,12 +112,20 @@ fun RulesScreen(
     var newListName by remember { mutableStateOf("") }
     var newListUrl by remember { mutableStateOf("") }
     var addListError by remember { mutableStateOf<String?>(null) }
-    var selectedCategory by remember { mutableStateOf<SuggestedListCategory?>(null) }
-    var customRulesExpanded by remember { mutableStateOf(false) }
+    var localSelectedCategory by remember { mutableStateOf(selectedCategory) }
+    var localCustomRulesExpanded by remember { mutableStateOf(customRulesExpanded) }
+
+    val activeCategory = if (onSelectCategory != null) selectedCategory else localSelectedCategory
+    val updateCategory: (SuggestedListCategory?) -> Unit = { cat ->
+        if (onSelectCategory != null) onSelectCategory(cat) else localSelectedCategory = cat
+    }
+    val isCustomRulesExpanded = if (onToggleCustomRules != null) customRulesExpanded else localCustomRulesExpanded
+    val toggleCustomRules: () -> Unit = {
+        if (onToggleCustomRules != null) onToggleCustomRules() else localCustomRulesExpanded = !localCustomRulesExpanded
+    }
 
     val sync = state.syncProgress
     val isInitialDownload = sync.isSyncing && state.dbRules == 0L && !sync.isCompileOnly
-    val listState = rememberLazyListState()
     val chipListState = rememberLazyListState()
     val topScrimAlpha by animateFloatAsState(
         targetValue = if (listState.canScrollBackward) 1f else 0f,
@@ -127,13 +143,12 @@ fun RulesScreen(
         label = "ListsChipFadeRight"
     )
 
-    LaunchedEffect(selectedCategory) {
-        val targetIdx = if (selectedCategory == null) {
+    LaunchedEffect(activeCategory) {
+        val targetIdx = if (activeCategory == null) {
             0
         } else {
-            SuggestedListCategory.entries.indexOf(selectedCategory) + 1
+            SuggestedListCategory.entries.indexOf(activeCategory) + 1
         }
-        // Scroll the selected chip comfortably inside the viewport so edge fades never smudge it.
         if (targetIdx >= SuggestedListCategory.entries.size - 1) {
             chipListState.animateScrollToItem(index = SuggestedListCategory.entries.size)
         } else if (targetIdx <= 1) {
@@ -143,18 +158,15 @@ fun RulesScreen(
         }
     }
 
-    // Exclude lists already added to "Your lists" so a list is never duplicated across both sections.
-    val visibleSuggestions = remember(selectedCategory, state.filterLists) {
-        val addedUrls = state.filterLists.map { SuggestedFilterCatalog.normalizedUrl(it.url) }.toSet()
-        val addedIds = state.filterLists.map { it.id }.toSet()
-        SuggestedFilterCatalog.byCategory(selectedCategory).filterNot { suggestion ->
-            suggestion.id in addedIds || SuggestedFilterCatalog.normalizedUrl(suggestion.url) in addedUrls
+    // Deduplicate by ID, normalized URL, OR normalized name so legacy/migrated lists never appear twice.
+    val visibleSuggestions = remember(activeCategory, state.filterLists) {
+        SuggestedFilterCatalog.byCategory(activeCategory).filterNot { suggestion ->
+            SuggestedFilterCatalog.isInList(suggestion, state.filterLists)
         }
     }
 
-    LaunchedEffect(customRulesExpanded) {
-        if (customRulesExpanded) {
-            // Index of custom_rules item: header(0), sync_progress(1), optional initial_loading, your_lists, custom_rules
+    LaunchedEffect(isCustomRulesExpanded) {
+        if (isCustomRulesExpanded) {
             val targetIndex = if (isInitialDownload) 4 else 3
             listState.animateScrollToItem(index = targetIndex)
         }
@@ -189,50 +201,39 @@ fun RulesScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 64.dp)
+                contentPadding = PaddingValues(
+                    start = NullgateSpacing.Lg,
+                    end = NullgateSpacing.Lg,
+                    top = 0.dp,
+                    bottom = 64.dp
+                )
             ) {
-                // Header: matches ActivityScreen (title + quiet 40dp circular action button, zero borders)
                 item(key = "header") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp)
-                        ) {
-                            Text(
-                                text = "Lists",
-                                style = NullgateTextStyles.ScreenTitle,
-                                color = colors.textPrimary
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val headerError = !sync.isSyncing && !sync.lastError.isNullOrBlank()
-                            Text(
-                                text = when {
-                                    isInitialDownload -> "Setting up protection"
-                                    headerError && state.dbRules == 0L -> sync.lastError!!
-                                    state.dbRules > 0L -> "%,d domains active".format(state.dbRules)
-                                    else -> "No lists active"
-                                },
-                                style = NullgateTextStyles.CaptionTnum.copy(fontSize = 14.sp),
-                                color = if (headerError && state.dbRules == 0L) colors.coral else colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    val headerError = !sync.isSyncing && !sync.lastError.isNullOrBlank()
+                    val headerSubtitle = when {
+                        isInitialDownload -> "Setting up protection"
+                        headerError && state.dbRules == 0L -> sync.lastError!!
+                        state.dbRules > 0L -> "%,d domains active".format(state.dbRules)
+                        else -> "No lists active"
+                    }
+                    CalmTabHeader(
+                        title = "Lists",
+                        subtitle = headerSubtitle,
+                        subtitleColor = if (headerError && state.dbRules == 0L) colors.coral else colors.textSecondary,
+                        subtitleTnum = true,
+                        horizontalPadding = 0.dp,
+                        bottomPadding = 0.dp,
+                        actions = {
+                            QuietRefreshIconButton(
+                                isSyncing = sync.isSyncing,
+                                showSpinner = sync.isSyncing && !isInitialDownload,
+                                onClick = onSyncNow
                             )
                         }
-
-                        QuietRefreshIconButton(
-                            isSyncing = sync.isSyncing,
-                            showSpinner = sync.isSyncing && !isInitialDownload,
-                            onClick = onSyncNow
-                        )
-                    }
+                    )
                 }
 
-                // Inline calm progress strip (no tinted glowing card, no borders)
+                // Inline borderless progress strip
                 item(key = "sync_progress") {
                     AnimatedVisibility(
                         visible = sync.isSyncing && !isInitialDownload,
@@ -240,7 +241,7 @@ fun RulesScreen(
                         exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(animationSpec = tween(150))
                     ) {
                         Column {
-                            Spacer(modifier = Modifier.height(18.dp))
+                            Spacer(modifier = Modifier.height(NullgateSpacing.Md))
                             SyncProgressStrip(sync = sync)
                         }
                     }
@@ -253,9 +254,9 @@ fun RulesScreen(
                     }
                 }
 
-                // Section 1: Your lists (open canvas + 0.5dp hairlines, matching Settings & Activity)
+                // Section 1: Your lists
                 item(key = "your_lists") {
-                    Spacer(modifier = Modifier.height(if (isInitialDownload) 16.dp else 28.dp))
+                    Spacer(modifier = Modifier.height(if (isInitialDownload) NullgateSpacing.Md else NullgateSpacing.Lg))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -270,12 +271,12 @@ fun RulesScreen(
                             modifier = Modifier
                                 .offset(x = 8.dp)
                                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(NullgateRadii.ActionShape)
                                 .clickable(role = Role.Button) {
                                     showAddListForm = !showAddListForm
                                     addListError = null
                                 }
-                                .padding(horizontal = 8.dp),
+                                .padding(horizontal = NullgateSpacing.Xs),
                             contentAlignment = Alignment.CenterEnd
                         ) {
                             Text(
@@ -291,8 +292,8 @@ fun RulesScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(top = NullgateSpacing.Xxs, bottom = NullgateSpacing.Md),
+                            verticalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
                         ) {
                             CalmInlineField(
                                 value = newListName,
@@ -357,7 +358,6 @@ fun RulesScreen(
                                         }
                                     },
                                     containerColor = if (canSubmitCustomList) colors.surfaceElevated else colors.surfaceSubtle,
-                                    borderColor = if (canSubmitCustomList) colors.divider else null,
                                     contentColor = if (canSubmitCustomList) colors.textPrimary else colors.textMuted,
                                     height = 48.dp,
                                     horizontalPadding = 20.dp,
@@ -372,28 +372,36 @@ fun RulesScreen(
                             text = "No lists added yet. Pick one below or add your own URL.",
                             style = NullgateTextStyles.Caption,
                             color = colors.textMuted,
-                            modifier = Modifier.padding(vertical = 12.dp)
+                            modifier = Modifier.padding(vertical = NullgateSpacing.Sm)
                         )
                     } else {
+                        var expandedListId by remember { mutableStateOf<Int?>(null) }
                         state.filterLists.forEachIndexed { idx, list ->
                             key(list.id) {
                                 if (idx > 0) {
                                     CalmHairline()
                                 }
-                                // Avoid triple-redundant "Downloading…" label during full-screen InitialDownloadState
                                 val isDownloadingThis = !isInitialDownload && sync.isSyncing &&
-                                    (list.id in sync.activeListIds ||
-                                        sync.activeListId == list.id ||
-                                        (list.id in sync.pendingListIds && list.lastSyncedMs == 0L))
-                                val hasListError = !isDownloadingThis && !sync.isSyncing &&
+                                    (list.id in sync.activeListIds || sync.activeListId == list.id)
+                                val isQueuedThis = !isDownloadingThis && !isInitialDownload &&
+                                    sync.isSyncing && list.id in sync.pendingListIds
+                                val hasListError = !isDownloadingThis && !isQueuedThis && !sync.isSyncing &&
                                     list.enabled && list.id in sync.failedListIds
 
                                 YourFilterListRow(
                                     list = list,
                                     isDownloading = isDownloadingThis,
+                                    isQueued = isQueuedThis,
                                     hasError = hasListError,
+                                    expanded = expandedListId == list.id,
+                                    onToggleExpand = {
+                                        expandedListId = if (expandedListId == list.id) null else list.id
+                                    },
                                     onToggle = { onToggleFilterList(list.id) },
-                                    onRemove = { onRemoveFilterList(list.id) },
+                                    onRemove = {
+                                        if (expandedListId == list.id) expandedListId = null
+                                        onRemoveFilterList(list.id)
+                                    },
                                     onRetry = onSyncNow
                                 )
                             }
@@ -401,9 +409,9 @@ fun RulesScreen(
                     }
                 }
 
-                // Section 2: Custom rules (above Suggested lists so users never scroll past 10 lists to reach it)
+                // Section 2: Custom rules
                 item(key = "custom_rules") {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(NullgateSpacing.Md))
                     CalmHairline()
 
                     Row(
@@ -411,16 +419,16 @@ fun RulesScreen(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 60.dp)
                             .semantics {
-                                stateDescription = if (customRulesExpanded) "Expanded" else "Collapsed"
+                                stateDescription = if (isCustomRulesExpanded) "Expanded" else "Collapsed"
                             }
-                            .clickable(role = Role.Button) { customRulesExpanded = !customRulesExpanded }
+                            .clickable(role = Role.Button, onClick = toggleCustomRules)
                             .padding(vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = "Custom rules",
@@ -433,21 +441,27 @@ fun RulesScreen(
                                 } else {
                                     "${state.customRules.size} active"
                                 },
-                                style = NullgateTextStyles.Caption,
+                                style = if (state.customRules.isEmpty()) {
+                                    NullgateTextStyles.Caption
+                                } else {
+                                    NullgateTextStyles.CaptionTnum
+                                },
                                 color = colors.textSecondary
                             )
                         }
                         DisclosureChevronIcon(
-                            expanded = customRulesExpanded,
+                            expanded = isCustomRulesExpanded,
                             tint = colors.textSecondary
                         )
                     }
 
-                    AnimatedVisibility(visible = customRulesExpanded) {
+                    AnimatedVisibility(visible = isCustomRulesExpanded) {
+                        var newRuleAction by remember { mutableStateOf("deny") }
+                        val canAddRule = newRuleDomain.isNotBlank()
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 12.dp)
+                                .padding(top = NullgateSpacing.Xxs, bottom = NullgateSpacing.Sm)
                         ) {
                             CalmInlineField(
                                 value = newRuleDomain,
@@ -462,7 +476,7 @@ fun RulesScreen(
                             )
 
                             ruleError?.let { err ->
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(NullgateSpacing.Xs))
                                 Text(
                                     text = err,
                                     style = NullgateTextStyles.Caption,
@@ -473,36 +487,22 @@ fun RulesScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(NullgateSpacing.Xs))
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CalmPillButton(
-                                    text = "Block",
-                                    onClick = {
-                                        val trimmed = newRuleDomain.trim()
-                                        val isWildcard = trimmed.startsWith("*.")
-                                        val bare = trimmed.removePrefix("*.")
-                                        if (bare.isEmpty() || !bare.contains('.')) {
-                                            ruleError = "Enter a valid domain like example.com or *.tracker.com."
-                                        } else {
-                                            onAddCustomRule(trimmed, "deny", isWildcard)
-                                            newRuleDomain = ""
-                                            ruleError = null
-                                            focusManager.clearFocus()
-                                        }
-                                    },
-                                    containerColor = colors.surfaceSubtle,
-                                    borderColor = colors.divider,
-                                    contentColor = colors.coral,
-                                    height = 48.dp,
-                                    textStyle = NullgateTextStyles.ButtonSmall,
+                                CalmSegmentedControl(
+                                    options = listOf("deny", "allow"),
+                                    selected = newRuleAction,
+                                    labelFor = { if (it == "deny") "Block" else "Allow" },
+                                    onSelect = { newRuleAction = it },
                                     modifier = Modifier.weight(1f)
                                 )
                                 CalmPillButton(
-                                    text = "Allow",
+                                    text = "Add rule",
                                     onClick = {
                                         val trimmed = newRuleDomain.trim()
                                         val isWildcard = trimmed.startsWith("*.")
@@ -510,23 +510,22 @@ fun RulesScreen(
                                         if (bare.isEmpty() || !bare.contains('.')) {
                                             ruleError = "Enter a valid domain like example.com or *.tracker.com."
                                         } else {
-                                            onAddCustomRule(trimmed, "allow", isWildcard)
+                                            onAddCustomRule(trimmed, newRuleAction, isWildcard)
                                             newRuleDomain = ""
                                             ruleError = null
                                             focusManager.clearFocus()
                                         }
                                     },
-                                    containerColor = colors.surfaceSubtle,
-                                    borderColor = colors.divider,
-                                    contentColor = colors.emerald,
+                                    containerColor = if (canAddRule) colors.surfaceElevated else colors.surfaceSubtle,
+                                    contentColor = if (canAddRule) colors.textPrimary else colors.textMuted,
                                     height = 48.dp,
-                                    textStyle = NullgateTextStyles.ButtonSmall,
-                                    modifier = Modifier.weight(1f)
+                                    horizontalPadding = 20.dp,
+                                    textStyle = NullgateTextStyles.ButtonSmall
                                 )
                             }
 
                             if (state.customRules.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(NullgateSpacing.Sm))
                                 state.customRules.forEachIndexed { idx, rule ->
                                     key(rule.domain) {
                                         if (idx > 0) {
@@ -537,14 +536,14 @@ fun RulesScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(vertical = 8.dp),
+                                                .padding(vertical = NullgateSpacing.Xs),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Column(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .padding(vertical = 4.dp),
+                                                    .padding(vertical = NullgateSpacing.Xxs),
                                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                                             ) {
                                                 Text(
@@ -565,10 +564,10 @@ fun RulesScreen(
                                                 modifier = Modifier
                                                     .offset(x = 8.dp)
                                                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(NullgateRadii.ActionShape)
                                                     .semantics { contentDescription = "Remove $displayName" }
                                                     .clickable(role = Role.Button) { onRemoveCustomRule(rule.domain) }
-                                                    .padding(horizontal = 8.dp),
+                                                    .padding(horizontal = NullgateSpacing.Xs),
                                                 contentAlignment = Alignment.CenterEnd
                                             ) {
                                                 Text(
@@ -587,43 +586,42 @@ fun RulesScreen(
                     CalmHairline()
                 }
 
-                // Section 3: Suggested lists (generous external spacing, borderless pills & actions)
+                // Section 3: Suggested lists
                 item(key = "suggested_lists") {
-                    Spacer(modifier = Modifier.height(26.dp))
+                    Spacer(modifier = Modifier.height(NullgateSpacing.Lg))
                     Text(
                         text = "Suggested lists",
                         style = NullgateTextStyles.SectionTitle,
                         color = colors.textSecondary
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(NullgateSpacing.Xxs))
                     Text(
                         text = "Downloaded only when you add them",
                         style = NullgateTextStyles.Caption,
                         color = colors.textMuted
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(NullgateSpacing.Xs))
 
-                    // Borderless category pills with auto-scroll & symmetric fades so selected pills never smudge
                     Box(modifier = Modifier.fillMaxWidth()) {
                         LazyRow(
                             state = chipListState,
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(end = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(end = NullgateSpacing.Md),
+                            horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
                         ) {
                             item(key = "cat_all") {
-                                SuggestedCategoryPill(
+                                CalmFilterChip(
                                     label = "All",
-                                    isSelected = selectedCategory == null,
-                                    onClick = { selectedCategory = null }
+                                    isSelected = activeCategory == null,
+                                    onClick = { updateCategory(null) }
                                 )
                             }
                             SuggestedListCategory.entries.forEach { category ->
                                 item(key = "cat_${category.name}") {
-                                    SuggestedCategoryPill(
+                                    CalmFilterChip(
                                         label = category.shortLabel,
-                                        isSelected = selectedCategory == category,
-                                        onClick = { selectedCategory = category }
+                                        isSelected = activeCategory == category,
+                                        onClick = { updateCategory(category) }
                                     )
                                 }
                             }
@@ -658,15 +656,15 @@ fun RulesScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(NullgateSpacing.Xxs))
 
                     if (visibleSuggestions.isEmpty()) {
-                        val catLabel = selectedCategory?.shortLabel?.lowercase() ?: "suggested"
+                        val catLabel = activeCategory?.shortLabel?.lowercase() ?: "suggested"
                         Text(
                             text = "All $catLabel lists are already in your lists.",
                             style = NullgateTextStyles.Caption,
                             color = colors.textMuted,
-                            modifier = Modifier.padding(vertical = 14.dp)
+                            modifier = Modifier.padding(vertical = NullgateSpacing.Md)
                         )
                     } else {
                         visibleSuggestions.forEachIndexed { idx, suggestion ->
@@ -684,7 +682,6 @@ fun RulesScreen(
                 }
             }
 
-            // Subtle top scroll scrim so scrolled text glides cleanly instead of hard-clipping
             if (topScrimAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
@@ -700,7 +697,6 @@ fun RulesScreen(
                 )
             }
 
-            // Gentle bottom fade matching ActivityScreen & AppsScreen
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -718,7 +714,6 @@ fun RulesScreen(
 
 /**
  * Quiet 40dp circular refresh button inside a 48dp touch target.
- * Displays an unmistakable calm emerald spinner while syncing so disabled state is visually clear.
  */
 @Composable
 private fun QuietRefreshIconButton(
@@ -730,7 +725,6 @@ private fun QuietRefreshIconButton(
 
     Box(
         modifier = Modifier
-            .offset(x = 4.dp)
             .size(48.dp)
             .clip(CircleShape)
             .semantics {
@@ -785,15 +779,17 @@ private fun SyncProgressStrip(
     }
     val rightLabel = sync.detailText.ifBlank {
         when {
-            sync.stage == SyncStage.DOWNLOADING && sync.totalLists > 1 ->
+            sync.stage == SyncStage.DOWNLOADING && sync.totalLists > 1 && sync.activeDownloadsCount <= 1 ->
                 "${(sync.completedLists + 1).coerceAtMost(sync.totalLists)} of ${sync.totalLists}"
+            sync.stage == SyncStage.DOWNLOADING && sync.totalLists > 1 && sync.completedLists > 0 ->
+                "${sync.completedLists} of ${sync.totalLists} done"
             else -> ""
         }
     }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(NullgateSpacing.Xs)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -802,16 +798,13 @@ private fun SyncProgressStrip(
         ) {
             Text(
                 text = title,
-                style = NullgateTextStyles.Caption.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.5.sp
-                ),
+                style = NullgateTextStyles.Caption.copy(fontWeight = FontWeight.Medium),
                 color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 12.dp)
+                    .padding(end = NullgateSpacing.Sm)
             )
             if (rightLabel.isNotBlank()) {
                 Text(
@@ -842,9 +835,9 @@ private fun InitialDownloadState(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 32.dp, bottom = 20.dp),
+            .padding(top = NullgateSpacing.Xl, bottom = NullgateSpacing.Md),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(NullgateSpacing.Sm)
     ) {
         CalmLoadingSpinner(
             size = 24.dp,
@@ -867,7 +860,7 @@ private fun InitialDownloadState(
                 maxLines = 1
             )
         }
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(NullgateSpacing.Xxs))
         CalmProgressBar(
             progress = sync.progress,
             height = 2.5.dp,
@@ -882,50 +875,45 @@ private fun InitialDownloadState(
 private fun YourFilterListRow(
     list: FilterListEntity,
     isDownloading: Boolean,
+    isQueued: Boolean = false,
     hasError: Boolean = false,
+    expanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
     onToggle: () -> Unit,
     onRemove: () -> Unit,
     onRetry: () -> Unit = {}
 ) {
     val colors = NullgateTheme.colors
-    val hasSyncedMetadata = !isDownloading && !hasError && list.enabled &&
+    val hasSyncedMetadata = !isDownloading && !isQueued && !hasError && list.enabled &&
         list.lastSyncedMs > 0L && list.ruleCount > 0
-    val subtitleText = when {
-        isDownloading -> "Downloading…"
-        hasError -> "Download failed"
-        hasSyncedMetadata -> "%,d domains · %s".format(
-            list.ruleCount,
-            formatListSyncedAgo(list.lastSyncedMs)
-        )
-        else -> list.description
-    }
     val subtitleColor = when {
         isDownloading -> colors.emerald
+        isQueued -> colors.textMuted
         hasError -> colors.coral
         else -> colors.textSecondary
     }
-    val showSecondaryAction = !list.enabled || (hasError && !isDownloading)
+    val showRetryInline = hasError && list.enabled && !isDownloading
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .toggleable(
-                    value = list.enabled,
-                    role = Role.Switch,
-                    onValueChange = { onToggle() }
-                )
-                .padding(
-                    top = 14.dp,
-                    bottom = if (showSecondaryAction) 4.dp else 14.dp
-                ),
+                .defaultMinSize(minHeight = 64.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Sm)
         ) {
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    }
+                    .clickable(role = Role.Button, onClick = onToggleExpand)
+                    .padding(
+                        top = 14.dp,
+                        bottom = if (showRetryInline || expanded) 8.dp else 14.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = list.name,
@@ -934,30 +922,63 @@ private fun YourFilterListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = subtitleText,
-                    style = if (hasSyncedMetadata) NullgateTextStyles.CaptionTnum else NullgateTextStyles.Caption,
-                    color = subtitleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (hasSyncedMetadata) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "%,d domains".format(list.ruleCount),
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Text(
+                            text = formatRelativeTimeCompact(list.lastSyncedMs),
+                            style = NullgateTextStyles.CaptionTnum,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    val subtitleText = when {
+                        isDownloading -> "Downloading"
+                        isQueued -> "Waiting"
+                        hasError -> "Download failed"
+                        else -> list.description
+                    }
+                    Text(
+                        text = subtitleText,
+                        style = NullgateTextStyles.Caption,
+                        color = subtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             CalmSwitch(
                 checked = list.enabled,
-                onCheckedChange = null
+                onCheckedChange = { onToggle() },
+                modifier = Modifier.semantics {
+                    contentDescription = if (list.enabled) "Disable ${list.name}" else "Enable ${list.name}"
+                }
             )
         }
 
-        AnimatedVisibility(visible = hasError && list.enabled && !isDownloading) {
+        AnimatedVisibility(visible = showRetryInline) {
             Box(
                 modifier = Modifier
+                    .padding(bottom = NullgateSpacing.Xxs)
                     .offset(x = (-8).dp)
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(NullgateRadii.ActionShape)
                     .semantics { contentDescription = "Retry ${list.name}" }
                     .clickable(role = Role.Button, onClick = onRetry)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = NullgateSpacing.Xs),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
@@ -968,34 +989,48 @@ private fun YourFilterListRow(
             }
         }
 
-        AnimatedVisibility(visible = !list.enabled) {
-            Box(
+        AnimatedVisibility(visible = expanded) {
+            val hostLabel = remember(list.url) {
+                list.url
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                    .substringBefore('/')
+            }
+            Row(
                 modifier = Modifier
-                    .offset(x = (-8).dp)
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .semantics { contentDescription = "Remove ${list.name}" }
-                    .clickable(role = Role.Button, onClick = onRemove)
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.CenterStart
+                    .fillMaxWidth()
+                    .padding(bottom = NullgateSpacing.Xs),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Remove list",
-                    style = NullgateTextStyles.ButtonSmall,
-                    color = colors.coral
+                    text = hostLabel.ifBlank { list.description },
+                    style = NullgateTextStyles.Caption,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = NullgateSpacing.Sm)
                 )
+                Box(
+                    modifier = Modifier
+                        .offset(x = 8.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(NullgateRadii.ActionShape)
+                        .semantics { contentDescription = "Remove ${list.name}" }
+                        .clickable(role = Role.Button, onClick = onRemove)
+                        .padding(horizontal = NullgateSpacing.Xs),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text(
+                        text = "Remove list",
+                        style = NullgateTextStyles.ButtonSmall,
+                        color = colors.coral
+                    )
+                }
             }
         }
-    }
-}
-
-private fun formatListSyncedAgo(lastSyncedMs: Long): String {
-    val elapsedSec = ((System.currentTimeMillis() - lastSyncedMs) / 1_000L).coerceAtLeast(0L)
-    return when {
-        elapsedSec < 60L -> "just now"
-        elapsedSec < 3_600L -> "${elapsedSec / 60L}m ago"
-        elapsedSec < 86_400L -> "${elapsedSec / 3_600L}h ago"
-        else -> "${elapsedSec / 86_400L}d ago"
     }
 }
 
@@ -1009,13 +1044,17 @@ private fun SuggestedListRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 64.dp)
-            .padding(vertical = 13.dp),
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Add ${suggestion.name}"
+            }
+            .clickable(role = Role.Button, onClick = onAdd)
+            .padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalArrangement = Arrangement.spacedBy(NullgateSpacing.Md)
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = suggestion.name,
@@ -1033,55 +1072,12 @@ private fun SuggestedListRow(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .offset(x = 8.dp)
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .semantics { contentDescription = "Add ${suggestion.name}" }
-                .clickable(role = Role.Button, onClick = onAdd)
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.CenterEnd
-        ) {
-            Text(
-                text = "Add",
-                style = NullgateTextStyles.ButtonSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.textPrimary,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun SuggestedCategoryPill(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = NullgateTheme.colors
-    Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(CircleShape)
-            .semantics { selected = isSelected }
-            .clickable(role = Role.Tab, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(if (isSelected) colors.textPrimary else colors.surfaceSubtle)
-                .padding(horizontal = 15.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                style = NullgateTextStyles.ButtonSmall,
-                color = if (isSelected) colors.canvas else colors.textSecondary,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = "Add",
+            style = NullgateTextStyles.ButtonSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.textPrimary,
+            maxLines = 1
+        )
     }
 }
 

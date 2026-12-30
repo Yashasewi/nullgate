@@ -33,6 +33,7 @@ data class NullgateColorTokens(
     val canvas: Color,
     val surfaceSubtle: Color,
     val surfaceElevated: Color,
+    val segmentActive: Color,
     val divider: Color,
     val controlOutline: Color,
     val textPrimary: Color,
@@ -72,6 +73,7 @@ val DarkNullgateColors = NullgateColorTokens(
     canvas = Color(0xFF121218),
     surfaceSubtle = Color(0xFF1A1A24),
     surfaceElevated = Color(0xFF232331),
+    segmentActive = Color(0xFF2B2B3B),
     divider = Color(0xFF282836),
     controlOutline = Color(0xFF686882),
     textPrimary = Color(0xFFF5F5F8),
@@ -106,6 +108,7 @@ val LightNullgateColors = NullgateColorTokens(
     canvas = Color(0xFFFAFAFC),
     surfaceSubtle = Color(0xFFF1F1F6),
     surfaceElevated = Color(0xFFE8E8F0),
+    segmentActive = Color(0xFFFFFFFF),
     divider = Color(0xFFDDDDE8),
     controlOutline = Color(0xFF7A7A90),
     textPrimary = Color(0xFF14141B),
@@ -132,15 +135,30 @@ val LightNullgateColors = NullgateColorTokens(
     chartMuted = Color(0xFF8D8DA6)
 )
 
+object NullgateSpacing {
+    val Xxs = 4.dp
+    val Xs = 8.dp
+    val Sm = 12.dp
+    val Md = 16.dp
+    val Lg = 24.dp
+    val Xl = 32.dp
+}
+
 object NullgateRadii {
+    val Modal = 20.dp
     val Notice = 16.dp
     val Field = 14.dp
     val Segment = 12.dp
+    val SegmentInner = 9.dp
+    val Action = 8.dp
     val Pill = 999.dp
 
+    val ModalShape = RoundedCornerShape(Modal)
     val NoticeShape = RoundedCornerShape(Notice)
     val FieldShape = RoundedCornerShape(Field)
     val SegmentShape = RoundedCornerShape(Segment)
+    val SegmentInnerShape = RoundedCornerShape(SegmentInner)
+    val ActionShape = RoundedCornerShape(Action)
     val PillShape = RoundedCornerShape(Pill)
 }
 
@@ -156,7 +174,7 @@ object NullgateTextStyles {
     val DialTimer = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
+        fontSize = 28.sp,
         lineHeight = 34.sp,
         letterSpacing = (-0.6).sp,
         fontFeatureSettings = "tnum"
@@ -179,23 +197,23 @@ object NullgateTextStyles {
     val StatNumber = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 31.sp,
-        letterSpacing = (-0.5).sp,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.6).sp,
         fontFeatureSettings = "tnum"
     )
     val TopBarTitle = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 17.sp,
-        lineHeight = 22.sp,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
         letterSpacing = (-0.2).sp
     )
     val SectionTitle = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
         letterSpacing = (-0.1).sp
     )
     val RowTitle = TextStyle(
@@ -221,21 +239,21 @@ object NullgateTextStyles {
     val BodySmall = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
+        fontSize = 13.sp,
         lineHeight = 19.sp
     )
     val Button = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.5.sp,
-        lineHeight = 18.sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
         letterSpacing = (-0.1).sp
     )
     val ButtonSmall = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 13.5.sp,
-        lineHeight = 17.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp
     )
     val Caption = TextStyle(
         fontFamily = DmSansFontFamily,
@@ -253,7 +271,7 @@ object NullgateTextStyles {
     val NavLabel = TextStyle(
         fontFamily = DmSansFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.5.sp,
+        fontSize = 12.sp,
         lineHeight = 14.sp
     )
 }

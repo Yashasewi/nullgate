@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -30,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.nullgate.app.data.SuggestedListCategory
 import dev.nullgate.app.state.NullgateUiState
 import dev.nullgate.app.state.NullgateViewModel
 import dev.nullgate.app.ui.components.ActivityNavIcon
@@ -88,9 +91,20 @@ fun NullgateRootScreen(
     onImportBackupFile: () -> Unit = {}
 ) {
     val colors = NullgateTheme.colors
-    var currentTab by remember(initialDestination) { mutableStateOf(initialDestination) }
-    var showSummary by remember(initialShowSummary) { mutableStateOf(initialShowSummary) }
-    var showApps by remember(initialShowApps) { mutableStateOf(initialShowApps) }
+    var currentTab by rememberSaveable(initialDestination) { mutableStateOf(initialDestination) }
+    var showSummary by rememberSaveable(initialShowSummary) { mutableStateOf(initialShowSummary) }
+    var showApps by rememberSaveable(initialShowApps) { mutableStateOf(initialShowApps) }
+    var selectedSuggestedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    var customRulesExpanded by rememberSaveable { mutableStateOf(false) }
+    var settingsAdvancedExpanded by rememberSaveable { mutableStateOf(false) }
+    val activityListState = rememberLazyListState()
+    val rulesListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
+    val selectedSuggestedCategory = remember(selectedSuggestedCategoryName) {
+        selectedSuggestedCategoryName?.let { name ->
+            SuggestedListCategory.entries.firstOrNull { it.name == name }
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val closeApps = {
@@ -228,7 +242,8 @@ fun NullgateRootScreen(
                             onTogglePrivacyBlur = { viewModel.togglePrivacyBlur() },
                             onToggleDomainOverride = { viewModel.toggleDomainOverride(it) },
                             onClearActivityLog = { viewModel.clearActivityLog() },
-                            onResumeActivityLogging = { viewModel.setActivityLoggingEnabled(true) }
+                            onResumeActivityLogging = { viewModel.setActivityLoggingEnabled(true) },
+                            listState = activityListState
                         )
 
                         NullgateDestination.LISTS -> RulesScreen(
@@ -239,7 +254,12 @@ fun NullgateRootScreen(
                             onSyncNow = { viewModel.triggerFilterSync() },
                             onAddCustomRule = { d, a, w -> viewModel.addCustomRule(d, a, w) },
                             onRemoveCustomRule = { viewModel.removeCustomRule(it) },
-                            onAddCustomList = { n, u -> viewModel.addCustomFilterList(n, u) }
+                            onAddCustomList = { n, u -> viewModel.addCustomFilterList(n, u) },
+                            selectedCategory = selectedSuggestedCategory,
+                            onSelectCategory = { cat -> selectedSuggestedCategoryName = cat?.name },
+                            customRulesExpanded = customRulesExpanded,
+                            onToggleCustomRules = { customRulesExpanded = !customRulesExpanded },
+                            listState = rulesListState
                         )
 
                         NullgateDestination.SETTINGS -> SettingsScreen(
@@ -278,7 +298,10 @@ fun NullgateRootScreen(
                             },
                             onCopyDiagnostics = {
                                 onCopyText("redacted diagnostics", viewModel.buildRedactedDiagnostics())
-                            }
+                            },
+                            advancedExpanded = settingsAdvancedExpanded,
+                            onToggleAdvanced = { settingsAdvancedExpanded = !settingsAdvancedExpanded },
+                            listState = settingsListState
                         )
                     }
                 }
